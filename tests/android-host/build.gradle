@@ -1,0 +1,42 @@
+plugins { id 'java' }
+
+repositories {
+    google {
+        content { includeGroupByRegex 'androidx\\..*' }
+        metadataSources { mavenPom(); artifact(); ignoreGradleMetadataRedirection() }
+    }
+    mavenCentral()
+}
+
+configurations { androidTestLibraries }
+dependencies {
+    compileOnly 'org.robolectric:android-all:15-robolectric-13954326'
+    testImplementation 'org.robolectric:android-all:15-robolectric-13954326'
+    testImplementation 'junit:junit:4.13.2'
+    androidTestLibraries 'org.robolectric:robolectric:4.18.1'
+}
+
+// The plain JVM does not unpack AndroidX test AARs like the Android plugin does.
+def testJars = tasks.register('prepareTestJars', Sync) {
+    from(configurations.androidTestLibraries.filter { !it.name.endsWith('.aar') })
+    configurations.androidTestLibraries.filter { it.name.endsWith('.aar') }.each { aar ->
+        from(zipTree(aar)) { include 'classes.jar'; rename { "${aar.name}.jar" } }
+    }
+    into layout.buildDirectory.dir('framework-libs')
+}
+dependencies { testImplementation files(testJars.map { fileTree(it.destinationDir) }) }
+sourceSets {
+    main.java.srcDirs = ['../../android/src/main/java']
+    test.java.srcDir '../../android/src/androidTest/java'
+}
+tasks.withType(JavaCompile).configureEach { options.release = 17 }
+test {
+    dependsOn(testJars)
+    maxHeapSize = '2g'
+    jvmArgs '--add-opens=java.base/java.io=ALL-UNNAMED', '--enable-native-access=ALL-UNNAMED'
+    systemProperty 'java.library.path', file('../../build/android-jni-cmake').absolutePath
+    systemProperty 'terrain.data', providers.gradleProperty('terrainData').getOrElse('')
+    systemProperty 'robolectric.dependency.repo.url', 'https://repo.maven.apache.org/maven2'
+    outputs.upToDateWhen { false } // The original game files and native library are external test inputs.
+    testLogging { events 'passed', 'failed'; exceptionFormat 'full'; showStandardStreams = true }
+}
