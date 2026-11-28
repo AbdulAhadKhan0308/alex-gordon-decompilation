@@ -1,8 +1,8 @@
 cmake_minimum_required(VERSION 3.16)
 project(alex_terrain LANGUAGES CXX)
 
-add_library(terrain_core native/terrain.cpp)
-target_include_directories(terrain_core PUBLIC native)
+add_library(terrain_core terrain-core/terrain.cpp)
+target_include_directories(terrain_core PUBLIC terrain-core)
 target_compile_features(terrain_core PUBLIC cxx_std_17)
 
 option(TERRAIN_HOST_JNI "Build the JNI adapter for Android framework tests on a desktop JVM" OFF)
@@ -23,7 +23,7 @@ if(ANDROID OR TERRAIN_HOST_JNI)
 endif()
 
 if(WIN32)
-  add_executable(terrain tools/terrain_win.cpp)
+  add_executable(terrain windows-terrain-tool/terrain_win.cpp)
   target_link_libraries(terrain PRIVATE terrain_core gdiplus)
   if(MINGW)
     target_link_options(terrain PRIVATE -static)

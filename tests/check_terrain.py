@@ -26,9 +26,10 @@ def checked_bytes(path, digest):
 
 def compare_counts(renderer, maps):
     java = Path(os.environ["JAVA_HOME"]) / "bin"
+    reference = ROOT / "java-reference-reader"
     with tempfile.TemporaryDirectory() as classes:
         subprocess.run([java / "javac", "--release", "8", "-Xlint:-options", "-d", classes,
-                        ROOT / "src/alexgordon/format/LevelReader.java", ROOT / "tools/InspectLevels.java"], check=True)
+                        reference / "alexgordon/format/LevelReader.java", reference / "InspectLevels.java"], check=True)
         oracle = subprocess.check_output([java / "java", "-cp", classes, "InspectLevels", maps], text=True)
     native = subprocess.check_output([renderer, "inspect", maps], text=True)
     expected = sorted(s for s in oracle.splitlines() if ".map: " in s)

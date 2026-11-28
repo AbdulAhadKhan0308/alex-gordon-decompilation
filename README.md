@@ -1,14 +1,21 @@
 # Alex Gordon level formats and terrain renderer
 
-An independent reader for the Windows game's `.map` level index and `.wrf`
-geometry. It reads files from your installation; it does not include the game,
-artwork, levels, or original source. The [Java library](src/alexgordon/format/LevelReader.java)
-only needs a byte array; the [desktop inspector](tools/InspectLevels.java)
-handles the filesystem. A separate [C++17 implementation](native/terrain.cpp)
-renders the first level's static terrain. This is a porting component, not a playable game.
+The Android viewer and Windows terrain tool draw the first level's static
+terrain from your own game files. They use the same C++ code. A separate Java
+reader checks the level format; it is not part of the Android app. This is a
+terrain viewer, not a playable game.
 
 This repository tracks source, tests, and the Gradle wrapper. Build products
 and rendered images stay local; supply the original game data separately.
+
+| Folder | What it does |
+| --- | --- |
+| [terrain-core/](terrain-core/) | Shared C++ library: reads maps and draws terrain for both Windows and Android. |
+| [android/](android/) | Phone app: chooses the game folder, calls the shared library, and displays the result. |
+| [windows-terrain-tool/](windows-terrain-tool/) | Windows command-line program: `inspect` prints counts; `render` saves a PNG using the shared library. |
+| [java-reference-reader/](java-reference-reader/) | Independent Java map reader and its `InspectLevels` command. Reports counts for comparison; does not draw. |
+| [tests/](tests/) | Checks the readers and renderer. Android device checks live in [android/src/androidTest/](android/src/androidTest/). |
+| `build/` | Local build outputs and test dependencies, not source. The Android APK is built under `android/build/`. |
 
 ## Android: view level 1 and drag to pan
 
@@ -106,8 +113,8 @@ cmake --build build\terrain
 ctest --test-dir build\terrain --output-on-failure
 ```
 
-[terrain_core](native/terrain.hpp) has no Windows, Java or graphics-library
-dependency. [The Windows CLI](tools/terrain_win.cpp) supplies filesystem I/O,
+[terrain_core](terrain-core/terrain.hpp) has no Windows, Java or graphics-library
+dependency. [The Windows CLI](windows-terrain-tool/terrain_win.cpp) supplies filesystem I/O,
 JPEG decoding and PNG output through GDI+. The Android viewer uses a different
 platform adapter without changing the renderer.
 
@@ -162,7 +169,7 @@ $env:PYTHONPATH = (Resolve-Path .\build\reference-deps).Path
 py .\tests\check_terrain.py 'C:\Program Files (x86)\ToomkyGames.com\Alex Gordon' .\build\terrain
 ```
 
-## Try it
+## Inspect levels with the Java reference reader
 
 From this folder in PowerShell, using the installed JDK:
 
@@ -182,7 +189,7 @@ To rebuild from source and run the synthetic tests:
 ```powershell
 $out = '.\build\level-reader'
 New-Item -ItemType Directory -Force $out | Out-Null
-& "$env:JAVA_HOME\bin\javac.exe" --release 8 -d $out .\src\alexgordon\format\LevelReader.java .\tools\InspectLevels.java .\tests\LevelReaderTest.java
+& "$env:JAVA_HOME\bin\javac.exe" --release 8 -d $out .\java-reference-reader\alexgordon\format\LevelReader.java .\java-reference-reader\InspectLevels.java .\tests\LevelReaderTest.java
 & "$env:JAVA_HOME\bin\java.exe" -cp $out LevelReaderTest
 & "$env:JAVA_HOME\bin\jar.exe" --create --file .\build\level-reader.jar -C $out alexgordon
 ```
