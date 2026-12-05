@@ -106,6 +106,9 @@ public class ViewerTest {
             assertTrue("recenter restores displayed pixels",before.sameAs(frame(v)));
             v.stop();
         }
+        try (NativeLevel playable = new GameFolder(ctx.getContentResolver(),tree).load(true)) {
+            PairReference.checkPlay(playable);
+        }
         Uri wrong = DocumentsContract.buildTreeDocumentUri(AUTH,"id:design1");
         IOException missing = assertThrows(IOException.class,() -> new GameFolder(ctx.getContentResolver(),wrong).load());
         assertTrue(missing.getMessage().contains("maps/map1-1.map"));

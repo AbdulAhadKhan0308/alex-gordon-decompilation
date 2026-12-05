@@ -5,6 +5,9 @@ import android.content.Intent;
 import android.content.SharedPreferences;
 import android.net.Uri;
 import android.os.Bundle;
+import android.view.KeyEvent;
+import android.view.MotionEvent;
+import android.view.View;
 import android.widget.Button;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
@@ -19,8 +22,13 @@ public final class TerrainActivity extends Activity {
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
     private TextView status;
     private FrameLayout display;
-    private Button focus;
+    private Button focus, alex;
+    private Button mode;
+    private LinearLayout controls;
+    private Uri folder;
     private TerrainView terrain;
+    private PlaySurface game;
+    private boolean resumed;
     private NativeLevel level;
     private int generation;
 
@@ -43,6 +51,10 @@ public final class TerrainActivity extends Activity {
         focus.setEnabled(false);
         focus.setOnClickListener(v -> terrain.focusPair());
         bar.addView(focus);
+        alex = new Button(this);
+        alex.setText("Alex");
+        alex.setEnabled(false);
+        bar.addView(alex);
         root.addView(bar);
         status = new TextView(this);
         status.setPadding(16, 4, 16, 8);
@@ -50,33 +62,70 @@ public final class TerrainActivity extends Activity {
         root.addView(status);
         display = new FrameLayout(this);
         root.addView(display, new LinearLayout.LayoutParams(-1, 0, 1));
+        LinearLayout gameBar = new LinearLayout(this);
+        mode = new Button(this);
+        mode.setText("Play level 1");
+        mode.setEnabled(false);
+        mode.setOnClickListener(v -> load(folder,null,game==null));
+        gameBar.addView(mode);
+        controls = new LinearLayout(this);
+        controls.setMotionEventSplittingEnabled(true);
+        controls.setVisibility(View.GONE);
+        addArrow("Left",false);
+        addArrow("Right",true);
+        Button leap = new Button(this);
+        leap.setText("Jump");
+        leap.setOnClickListener(v -> { if (game!=null) game.jump(); });
+        controls.addView(leap,new LinearLayout.LayoutParams(0,-2,1));
+        gameBar.addView(controls,new LinearLayout.LayoutParams(0,-2,1));
+        root.addView(gameBar);
         setContentView(root);
         String saved = getSharedPreferences(PREFS, MODE_PRIVATE).getString(TREE, null);
-        if (saved != null) load(Uri.parse(saved), state == null ? -1344 : state.getFloat("x",-1344),
-                state == null ? -24 : state.getFloat("y",-24));
+        if (saved != null) load(Uri.parse(saved), state, false);
     }
 
     @Override public void onActivityResult(int request, int result, Intent data) {
         super.onActivityResult(request,result,data);
         if (request != PICK || result != RESULT_OK || data == null || data.getData() == null) return;
-        load(data.getData(),-1344,-24);
+        load(data.getData(),null,false);
+    }
+
+    private void addArrow(String label, boolean right) {
+        Button button=new Button(this);
+        button.setText(label);
+        button.setOnTouchListener((v,e) -> {
+            if (game==null) return false;
+            int action=e.getActionMasked();
+            if (action==MotionEvent.ACTION_DOWN || action==MotionEvent.ACTION_UP || action==MotionEvent.ACTION_CANCEL) {
+                boolean held=action==MotionEvent.ACTION_DOWN;
+                if (right) game.holdRight(held); else game.holdLeft(held);
+                button.setPressed(held);
+                if (action==MotionEvent.ACTION_UP) v.performClick();
+            }
+            return true;
+        });
+        controls.addView(button,new LinearLayout.LayoutParams(0,-2,1));
     }
 
     private void releaseLevel() {
+        if (game != null) { game.close(); display.removeView(game); game=null; }
         if (terrain != null) { terrain.stop(); display.removeView(terrain); terrain = null; }
         if (level != null) { NativeLevel old = level; worker.execute(old::close); level = null; }
         focus.setEnabled(false);
+        alex.setEnabled(false);
     }
 
-    private void load(Uri uri, float x, float y) {
+    private void load(Uri uri, Bundle savedCamera, boolean play) {
         int ticket = ++generation;
-        releaseLevel();
-        status.setText("Reading level 1 and its textures...");
+        mode.setEnabled(false);
+        if (game!=null) game.pauseGame();
+        status.setText(play ? "Loading level 1 gameplay assets..." : "Reading level 1 and its textures...");
         worker.execute(() -> {
             try {
-                NativeLevel opened = new GameFolder(getContentResolver(), uri).load();
+                NativeLevel opened = new GameFolder(getContentResolver(), uri).load(play);
                 int[] bounds;
-                try { bounds = opened.bounds(); }
+                float[] player;
+                try { bounds = opened.bounds(); player = opened.playerAnchor(); }
                 catch (IOException e) { opened.close(); throw e; }
                 runOnUiThread(() -> {
                     if (ticket != generation) { opened.close(); return; }
@@ -84,26 +133,82 @@ public final class TerrainActivity extends Activity {
                         getContentResolver().takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION);
                     } catch (SecurityException e) {
                         opened.close();
+                        mode.setEnabled(folder!=null);
+                        if (game!=null && resumed) game.resumeGame();
                         status.setText("Could not keep read access. Choose a local data folder.");
                         return;
                     }
+                    releaseLevel();
                     level = opened;
+                    folder=uri;
                     SharedPreferences prefs = getSharedPreferences(PREFS, MODE_PRIVATE);
                     String previous = prefs.getString(TREE, null);
                     prefs.edit().putString(TREE, uri.toString()).apply();
                     if (previous != null && !previous.equals(uri.toString())) releaseGrant(Uri.parse(previous));
-                    terrain = new TerrainView(this, opened, bounds, worker, status::setText, x, y);
+                    boolean hasPlayer = player.length == 2;
+                    float startX = hasPlayer ? player[0] : -1344;
+                    float startY = hasPlayer ? player[1] : -24;
+                    mode.setEnabled(true);
+                    mode.setText(play ? "Viewer" : "Play level 1");
+                    controls.setVisibility(play ? View.VISIBLE : View.GONE);
+                    alex.setText(play ? "Respawn" : "Alex");
+                    if (play) {
+                        game = new PlaySurface(this,opened,bounds,worker,status::setText,
+                                (points,checkpoint) -> status.setText("Level 1  |  Score: "+points+
+                                        (checkpoint==0 ? "" : "  |  Checkpoint "+checkpoint)));
+                        display.addView(game);
+                        alex.setEnabled(true);
+                        alex.setOnClickListener(v -> game.requestRespawn());
+                        status.setText("Level 1  |  Score: 0");
+                        if (resumed) game.resumeGame();
+                        return;
+                    }
+                    terrain = new TerrainView(this, opened, bounds, worker, status::setText,
+                            savedCamera == null ? startX : savedCamera.getFloat("x", startX),
+                            savedCamera == null ? startY : savedCamera.getFloat("y", startY));
                     display.addView(terrain);
                     focus.setEnabled(true);
-                    status.setText("Level 1 terrain  |  Drag to pan");
+                    alex.setEnabled(hasPlayer);
+                    alex.setOnClickListener(v -> terrain.focusAt(startX,startY));
+                    status.setText(hasPlayer ? "Level 1: Alex at the start  |  Drag to pan"
+                            : "Terrain only: copy map1-1.wrf and the hero assets to show Alex.");
                 });
             } catch (IOException | SecurityException | IllegalArgumentException e) {
                 runOnUiThread(() -> {
                     if (ticket != generation) return;
+                    mode.setEnabled(folder!=null);
+                    if (game!=null && resumed) game.resumeGame();
                     status.setText("Cannot load level 1: " + e.getMessage());
                 });
             }
+
         });
+    }
+
+    @Override protected void onResume() {
+        super.onResume();
+        resumed=true;
+        if (game!=null) game.resumeGame();
+    }
+
+    @Override protected void onPause() {
+        resumed=false;
+        if (game!=null) game.pauseGame();
+        super.onPause();
+    }
+
+    @Override public boolean dispatchKeyEvent(KeyEvent e) {
+        if (game!=null && (e.getAction()==KeyEvent.ACTION_DOWN || e.getAction()==KeyEvent.ACTION_UP)) {
+            boolean down=e.getAction()==KeyEvent.ACTION_DOWN;
+            switch (e.getKeyCode()) {
+                case KeyEvent.KEYCODE_DPAD_LEFT: case KeyEvent.KEYCODE_A: game.holdLeft(down); return true;
+                case KeyEvent.KEYCODE_DPAD_RIGHT: case KeyEvent.KEYCODE_D: game.holdRight(down); return true;
+                case KeyEvent.KEYCODE_DPAD_UP: case KeyEvent.KEYCODE_SPACE:
+                    if (down && e.getRepeatCount()==0) game.jump(); return true;
+                default: break;
+            }
+        }
+        return super.dispatchKeyEvent(e);
     }
 
     private void releaseGrant(Uri uri) {

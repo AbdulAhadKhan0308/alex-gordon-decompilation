@@ -2,13 +2,15 @@
 #include <windows.h>
 #include <objidl.h>
 #include <gdiplus.h>
-#include "terrain.hpp"
+#include "player.hpp"
 
 #include <algorithm>
 #include <charconv>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <iomanip>
+#include <optional>
 #include <set>
 #include <stdexcept>
 
@@ -40,7 +42,7 @@ struct Imaging {
     ~Imaging() { gd::GdiplusShutdown(token); }
 };
 
-Image sprite(const fs::path& data, const std::string& key) {
+Image sprite(const fs::path& data, const std::string& key, bool mask_required=false) {
     fs::path stem = data / fs::path(key);
     fs::path jpg = stem; jpg += ".jpg";
     gd::Bitmap bmp(jpg.c_str());
@@ -55,7 +57,7 @@ Image sprite(const fs::path& data, const std::string& key) {
     }
     check(bmp.UnlockBits(&bits),"unlocking "+jpg.string());
     auto mask=stem.parent_path()/("_"+stem.filename().string()+".tga");
-    if (fs::exists(mask)) apply_mask(img,read(mask));
+    if (mask_required || fs::exists(mask)) apply_mask(img,read(mask));
     return img;
 }
 
@@ -99,18 +101,49 @@ void inspect(const fs::path& dir) {
 int main(int argc, char** argv) {
     try {
         if (argc==3 && std::string(argv[1])=="inspect") { inspect(argv[2]); return 0; }
-        if ((argc!=5 && argc!=9) || std::string(argv[1])!="render")
-            throw std::runtime_error("usage: terrain inspect MAPS_DIR | terrain render DATA_DIR MAP_FILE OUT.png [left top width height]");
+        if (argc==4 && std::string(argv[1])=="trace") {
+            auto bytes=read(argv[3]); auto map=read_map(bytes);
+            fs::path wrf=argv[3];
+            auto lines=read_wrf(read(wrf.replace_extension(".wrf")));
+            auto ini=read(fs::path(argv[2])/"objects"/"hero"/"cat.ini");
+            auto p=platform_player(standing_player(read_player_spawn(bytes,map),lines,ini),ini);
+            std::cout<<std::setprecision(9);
+            int direction,jump;
+            while (std::cin>>direction) {
+                if (!(std::cin>>jump) || (jump!=0 && jump!=1)) throw std::runtime_error("expected direction and jump (0/1)");
+                step_player(p,lines,direction,jump!=0);
+                std::cout<<p.position.x<<" "<<p.position.y<<" "<<p.velocity.x<<" "<<p.velocity.y
+                         <<" "<<p.grounded<<" "<<int(p.action)<<" "<<p.phase/1024<<" "<<p.face_left<<"\n";
+            }
+            if (!std::cin.eof()) throw std::runtime_error("invalid trace input");
+            return 0;
+        }
+        bool with_player = argc>1 && std::string(argv[1])=="player";
+        if ((argc!=5 && argc!=9) || (!with_player && std::string(argv[1])!="render"))
+            throw std::runtime_error("usage: terrain inspect MAPS_DIR | terrain trace DATA_DIR MAP_FILE | terrain render|player DATA_DIR MAP_FILE OUT.png [left top width height]");
         fs::path output=argv[4];
         if (output.extension()!=".png") throw std::runtime_error("output must be a .png file");
         auto bytes=read(argv[3]);
-        auto tiles=read_terrain(bytes,read_map(bytes));
+        auto map=read_map(bytes);
+        auto tiles=read_terrain(bytes,map);
+        std::optional<StandingPlayer> player;
+        if (with_player) {
+            fs::path wrf=argv[3];
+            player=standing_player(read_player_spawn(bytes,map),read_wrf(read(wrf.replace_extension(".wrf"))),
+                                   read(fs::path(argv[2])/"objects"/"hero"/"cat.ini"));
+        }
         auto view=argc==5 ? bounds(tiles) : Rect{integer(argv[5]),integer(argv[6]),integer(argv[7]),integer(argv[8])};
         Imaging imaging;
         std::set<std::string> loaded;
         auto img=render(tiles,view,[&](const std::string& key) {
             loaded.insert(key); return sprite(argv[2],key);
         });
+        if (player) {
+            auto strip=sprite(argv[2],player->sprite,true);
+            draw_standing_player(img,view,*player,strip);
+            std::cout<<"Player: spawn=("<<player->spawn.x<<","<<player->spawn.y<<"), rest=("
+                     <<player->rest.x<<","<<player->rest.y<<"), WRF segment "<<player->floor_index<<"\n";
+        }
         save_png(std::move(img),output);
         std::cout<<tiles.size()<<" terrain instances; "<<loaded.size()<<" visible sprite keys; viewport "
                  <<view.x<<","<<view.y<<" "<<view.w<<"x"<<view.h<<" -> "<<output.string()<<"\n";

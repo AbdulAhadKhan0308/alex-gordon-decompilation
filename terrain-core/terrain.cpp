@@ -1,8 +1,9 @@
 #include "terrain.hpp"
+#include "player.hpp"
+#include "map_reader.hpp"
 
 #include <algorithm>
 #include <cmath>
-#include <cstring>
 #include <limits>
 #include <map>
 #include <optional>
@@ -10,69 +11,8 @@
 
 namespace ag {
 namespace {
-class Reader {
-    const Bytes& b;
-    std::size_t end;
-public:
-    std::size_t pos;
-    Reader(const Bytes& bytes, std::size_t start, std::size_t stop)
-        : b(bytes), end(stop), pos(start) {
-        if (start > stop || stop > b.size()) throw std::runtime_error("invalid record bounds");
-    }
-    explicit Reader(const Bytes& bytes) : Reader(bytes, 0, bytes.size()) {}
-    bool done() const { return pos == end; }
-    void need(std::size_t n) const {
-        if (n > end - pos) throw std::runtime_error("truncated field at byte " + std::to_string(pos));
-    }
-    void skip(std::size_t n) { need(n); pos += n; }
-    std::uint8_t u8() { need(1); return b[pos++]; }
-    unsigned u16() { unsigned lo = u8(); return lo | (unsigned(u8()) << 8); }
-    std::uint32_t u32() { auto lo = u16(); return lo | (std::uint32_t(u16()) << 16); }
-    float f32() {
-        static_assert(sizeof(float) == 4 && std::numeric_limits<float>::is_iec559);
-        auto bits = u32();
-        float value;
-        std::memcpy(&value, &bits, sizeof(value));
-        return value;
-    }
-    std::string text() {
-        auto start = pos;
-        while (u8() != 0) {}
-        return std::string(b.begin() + start, b.begin() + pos - 1);
-    }
-    Block block() {
-        auto start = pos;
-        auto size = u32();
-        auto tag = u16();
-        if (size < 6 || size > end - start)
-            throw std::runtime_error("bad record length at byte " + std::to_string(start));
-        Block result{pos, start + size, tag};
-        pos = result.end;
-        return result;
-    }
-};
-
-struct Property {
-    unsigned id, type;
-    std::uint32_t integer{};
-    float number{};
-    std::string text;
-    void expect(unsigned t) const {
-        if (type != t) throw std::runtime_error("wrong type for property " + std::to_string(id));
-    }
-};
-Property property(Reader& r) {
-    Property p{r.u16(), r.u8(), 0, 0, {}};
-    switch (p.type) {
-        case 1: case 4: case 7: p.integer = r.u32(); break;
-        case 2: case 5: p.integer = r.u16(); break;
-        case 3: case 6: p.integer = r.u8(); break;
-        case 8: p.number = r.f32(); break;
-        case 9: p.text = r.text(); break;
-        default: throw std::runtime_error("unknown property encoding " + std::to_string(p.type));
-    }
-    return p;
-}
+using detail::Reader;
+using detail::property;
 
 struct Definition {
     std::string key;
@@ -80,14 +20,16 @@ struct Definition {
     std::array<unsigned,4> alpha{255,255,255,255};
 };
 
-// Accept only a literal asset key, never interpret a map string as a host path.
-std::string terrain_key(std::string s) {
+}
+
+// Accept only a literal asset key, never interpret a map or INI string as a host path.
+std::string sprite_key(std::string s) {
     for (auto& ch : s) {
         if (ch >= 'A' && ch <= 'Z') ch += 'a' - 'A';
         if (ch == '\\') ch = '/';
     }
     if (s.size() <= 9 || s.compare(0,5,"data/") != 0 || s.substr(s.size()-4) != ".tga")
-        throw std::runtime_error("invalid terrain sprite key: " + s);
+        throw std::runtime_error("invalid sprite key: " + s);
     auto key = s.substr(5,s.size()-9);
     if (key.front()=='/' || key.back()=='/' || key.find("//")!=std::string::npos ||
         key.find_first_not_of("abcdefghijklmnopqrstuvwxyz0123456789_-/") != std::string::npos)
@@ -95,12 +37,13 @@ std::string terrain_key(std::string s) {
     return key;
 }
 
+namespace {
 Definition read_definition(const Bytes& bytes, Block b) {
     Reader r(bytes,b.payload,b.end);
     Definition d;
     while (!r.done()) {
         auto p = property(r);
-        if (p.id == 12) { p.expect(9); d.key = terrain_key(p.text); }
+        if (p.id == 12) { p.expect(9); d.key = sprite_key(p.text); }
         if (p.id == 8 || p.id == 9 || p.id == 71) {
             p.expect(6);
             (p.id == 8 ? d.flip_x : p.id == 9 ? d.flip_y : d.repeat) = p.integer != 0;
@@ -219,6 +162,24 @@ std::vector<Tile> read_terrain(const Bytes& bytes, const Map& m) {
     return result;
 }
 
+Point detail::placed_anchor(const Bytes& bytes, Block instance, unsigned index, const std::string& layer) {
+    auto marker=read_tile(bytes,instance,Definition{},index);
+    if (marker.layer!=layer) throw std::runtime_error("unexpected placement layer: "+marker.layer);
+    return {marker.x,marker.y};
+}
+
+Point read_player_spawn(const Bytes& bytes, const Map& map) {
+    std::optional<Point> spawn;
+    for (unsigned i=0; i<map.instances.size(); ++i) {
+        const auto& b = map.instances[i];
+        if (map.definitions.at(b.tag).tag != 1001) continue;
+        if (spawn) throw std::runtime_error("multiple player starts");
+        spawn = detail::placed_anchor(bytes,b,i,"player");
+    }
+    if (!spawn) throw std::runtime_error("no player start in map");
+    return *spawn;
+}
+
 Image::Image(int width, int height) : w(width), h(height) {
     if (w<=0 || h<=0 || std::uint64_t(w)*h > 64u*1024*1024)
         throw std::runtime_error("invalid or oversized image");
@@ -274,5 +235,23 @@ Image render(const std::vector<Tile>& tiles, Rect view, const LoadSprite& load) 
         }
     }
     return out;
+}
+
+void draw_player_frame(Image& out, Rect view, Point anchor, const Image& strip, int frames, int frame,
+                       int offset_x, int offset_y, bool face_left) {
+    if (out.w != view.w || out.h != view.h) throw std::runtime_error("player viewport mismatch");
+    if (frames <= 0 || strip.h % frames != 0 || frame<0 || frame>=frames)
+        throw std::runtime_error("invalid hero strip or animation frame");
+    const auto left = std::lround(anchor.x) + std::int64_t(offset_x) - view.x;
+    const auto top = std::lround(anchor.y) + std::int64_t(offset_y) - view.y;
+    int h = strip.h / frames;
+    for (auto y=std::max<std::int64_t>(0,-top); y<std::min<std::int64_t>(h,out.h-top); ++y)
+        for (auto x=std::max<std::int64_t>(0,-left); x<std::min<std::int64_t>(strip.w,out.w-left); ++x)
+            over(out.pixels[std::size_t(top+y)*out.w+left+x],
+                 strip.pixels[std::size_t(y+frame*h)*strip.w+(face_left?strip.w-1-x:x)]);
+}
+
+void draw_standing_player(Image& out, Rect view, const StandingPlayer& player, const Image& strip) {
+    draw_player_frame(out,view,player.rest,strip,player.frames,0,player.offset_x,player.offset_y,false);
 }
 }

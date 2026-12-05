@@ -18,6 +18,7 @@ struct Map {
 struct Segment { float x1, y1, x2, y2, length; unsigned tag; };
 Map read_map(const Bytes& data);
 std::vector<Segment> read_wrf(const Bytes& data);
+std::string sprite_key(std::string logical_path);
 
 struct Pixel { std::uint8_t r{}, g{}, b{}, a{}; };
 struct Tile {

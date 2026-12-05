@@ -1,23 +1,41 @@
 # Alex Gordon level formats and terrain renderer
 
-The Android viewer and Windows terrain tool draw the first level's static
-terrain from your own game files. They use the same C++ code. A separate Java
-reader checks the level format; it is not part of the Android app. This is a
-terrain viewer, not a playable game.
+The Android app has a terrain inspector and a playable level-one prototype:
+run, jump, collect coins and wake Lucky to set a checkpoint. It uses the original files
+you select, not bundled artwork. The Windows inspector and Android use the
+same C++ core. The Java reference reader is for verification only.
+This is not yet a full game or a level-completion port.
 
 This repository tracks source, tests, and the Gradle wrapper. Build products
 and rendered images stay local; supply the original game data separately.
 
 | Folder | What it does |
 | --- | --- |
-| [terrain-core/](terrain-core/) | Shared C++ library: reads maps and draws terrain for both Windows and Android. |
+| [terrain-core/](terrain-core/) | Shared C++ library: reads maps, draws terrain and actors, and handles movement, coins and checkpoints. |
 | [android/](android/) | Phone app: chooses the game folder, calls the shared library, and displays the result. |
-| [windows-terrain-tool/](windows-terrain-tool/) | Windows command-line program: `inspect` prints counts; `render` saves a PNG using the shared library. |
+| [windows-terrain-tool/](windows-terrain-tool/) | Windows command-line program: `inspect` prints counts, `render`/`player` write previews, `trace` replays player input. |
 | [java-reference-reader/](java-reference-reader/) | Independent Java map reader and its `InspectLevels` command. Reports counts for comparison; does not draw. |
 | [tests/](tests/) | Checks the readers and renderer. Android device checks live in [android/src/androidTest/](android/src/androidTest/). |
 | `build/` | Local build outputs and test dependencies, not source. The Android APK is built under `android/build/`. |
 
-## Android: view level 1 and drag to pan
+## Research agents
+
+Select either agent in a new local Copilot chat, or ask the main chat to
+delegate one question to each in parallel:
+
+| Agent | Example assignment |
+| --- | --- |
+| [gameplay-researcher](.github/agents/gameplay-researcher.agent.md) | "Observe the first turtle: what changes after a side hit versus a stomp?" |
+| [file-researcher](.github/agents/file-researcher.agent.md) | "Trace the turtle's contact handler and identify the condition that separates those outcomes." |
+
+Only the gameplay researcher controls the Windows game, with Computer Use
+enabled. It can use the current player profile. If its session has no desktop controls, give it a
+recording or have the main chat perform the scenario. The file researcher uses
+local assets and, when needed, the configured `rea` MCP server. The main chat
+compares both reports, implements the feature, and runs the Android checks.
+These profiles do not start background processes or change any permissions.
+
+## Android: inspect or play level 1
 
 The [Android viewer](android/) reads the original map and JPEG/TGA textures
 from a folder you choose. It links the same C++17 `terrain_core` through
@@ -41,14 +59,35 @@ The app needs Android 8.0+ and an `arm64-v8a` phone or `x86_64` emulator.
    ```text
    data
      maps\map1-1.map
+     maps\map1-1.wrf
      design1\ground_texture.jpg
      design1\tiles\    (copy the whole tiles folder, including underscore masks)
+     objects\hero\cat.ini
+     objects\hero\normal\idle1.jpg
+     objects\hero\normal\_idle1.tga
    ```
 4. Open **Alex Gordon Terrain**, tap **Choose data folder**, and select
    **data** itself (not `maps`, `tiles`, or the installation root). Drag the
-   terrain to pan. **Tile pair** centers the two reference tiles again.
+   terrain to pan. The camera starts on Alex; **Alex** returns to his spawn and
+   **Tile pair** centers the original terrain check. Old terrain-only folders
+   without the WRF still work and display a notice. If adding player data,
+   copy all four extra files above, then reselect the folder.
    The app remembers only the selected tree URI. It requests no broad
    storage or network permissions and bundles no game assets.
+5. To **Play level 1**, also supply the following files from your installation:
+   - Under `objects\hero\normal`: `run`, `jump_up`, and `jump_down`, each as
+     a `.jpg` plus its corresponding `_<name>.tga` mask.
+   - Under `objects\bonus`: `bonus.ini`, `coin_small.jpg`, `_coin_small.tga`,
+     `coin_big.jpg`, and `_coin_big.tga`.
+   - Copy the entire `objects\checkpoint` folder (the INI and all eight
+     JPEG / underscore-mask pairs). If you already copied `data` in full,
+     no additional files are needed.
+   Hold **Left** or **Right**, then tap **Jump**. On a PC emulator the arrow
+   keys (or A/D) and Space also work. Touch a sleeping Lucky to wake him and
+   set your checkpoint. **Respawn** returns Alex there, or to the level start
+   if none is active. Collected coins and score are kept. **Viewer**
+   returns to the inspection view. Each Play session starts over. The original
+   terrain/standing preview still works without the additional Play assets.
 
 The [document reader](android/src/main/java/org/alexgordon/terrain/GameFolder.java)
 enumerates provider IDs rather than assuming a URI is a filesystem path.
@@ -71,8 +110,12 @@ reopens the selected tree, renders the reference pair anchored at
 6,144 alpha values** after conversion to an Android bitmap. It also sends a
 drag to the running viewer. Expected alpha SHA-256 (row-major, one byte per
 pixel): `74ec8823477750c999bb2aa750b59861c74557366c5efce819515ed8e9215e7c`.
-A desktop JVM/Android framework simulation is a separate check; it does not
-prove the APK ran on a phone.
+It also runs right from spawn, jumps onto the platform at `y=-150`, and
+verifies two small coins at `x=-5253` and `-5197` award 10 points each, once.
+It retries from the start, takes the upper platforms to Lucky 1, checks pixels
+from the sleep/wake sheets, retries at `(-1960,-560)` and lands at `y=-513`. A desktop
+JVM/Android framework simulation is a separate check; it does not prove the
+APK ran on a phone.
 
 **Host verification without the Google SDK:** the [Android framework test](tests/android-host/)
 uses Robolectric API 35, native graphics, a local test document provider, the
@@ -97,6 +140,7 @@ $map = Join-Path $data 'maps\map1-1.map'
 $tool = '.\build\terrain\terrain.exe'
 & $tool render $data $map .\build\terrain\map1-1-terrain.png
 & $tool render $data $map .\build\terrain\map1-1-adjacent.png -1408 -48 128 48
+& $tool player $data $map .\build\terrain\level1-start.png -6040 -225 420 300
 & $tool inspect "$data\maps"
 ```
 
@@ -160,6 +204,86 @@ shipped JPEG. It does **not** establish a pixel match with a live Direct3D
 frame: camera, other layers, game-wide lighting, filtering and final display
 blending are outside this terrain-only preview.
 
+### Alex at the first spawn
+
+The [standing-player code](terrain-core/player.cpp) finds the type-1001
+instance (the map's `undefined.tga` is **not** Alex). Level 1's marker is
+at `(-5831,-57)`. The ordinary `[stand]` entry of `objects/hero/cat.ini`
+selects a vertical strip of ten frames. Its first 66 x 145 frame is drawn
+with offsets `(-38,-139)`; the default contact box is `(-20,-130,40,130)`.
+The box bottom, rather than the last nontransparent boot pixel, is the foot.
+
+The shared core reconstructs the settled result for a stationary character
+on the first flat solid floor below that box. The support at spawn is WRF
+segment 7 (zero-based), from `(-6016,-33)` to `(-4928,-33)`, tag 3. Rest is
+`(-5831,-33)`, so the artwork begins at `(-5869,-172)`. The inspector shows
+the first standing frame; Play advances the animation and moves the character.
+The opening fall, original camera and lighting are not reproduced.
+
+[The player comparison](tests/check_player.py) replays the original Windows
+marker save/restore, animation layout, body construction, segment contact test,
+contact response, hero callback and position integration in isolated x86 memory.
+It supplies a controlled downward displacement, tries the level's actual WRF
+segments without the engine's grid optimization, then applies another downward
+contact to verify the feet stay put. It compares the rendered frame against
+the original local color sheet and mask over the terrain. This is a comparison
+to the Windows code, not a screenshot of a running Windows game.
+
+Useful REA evidence: type lookup `0x40b180`
+(`ev_6011a19cd8dca4bcf352b257cfea94d4506f2165f930f51037cd697fcc78cbdb`),
+hero collision dispatch `0x414100`
+(`ev_f13aaa3a5edaa37bc045f9492af0b3bfa28b4e8b8184fcde43363f764cb14127`),
+contact commit `0x414540`
+(`ev_4a6341bbb736deee87031b4c58bd1d75c1400327d2b8fe14ab891ec5c1703c96`).
+
+### Play-mode reconstruction and remaining gaps
+
+- [Movement](terrain-core/movement.cpp) advances in fixed 10 ms ticks independent of
+  viewport redraw. The dry-ground digital branch (`0x4131d0`) applies drag, resets
+  horizontal velocity when the input changes, then accelerates up to 3 world units/tick.
+  Normal jump (`0x41bf70`) uses an initial impulse and 50 decreasing thrust ticks,
+  not a constant guessed launch velocity. WRF solids stop movement; one-way platforms
+  can be crossed from below. The mobile touch layout, camera framing, sampled pickup
+  overlap and swept-box solver are port implementations, not recovered source.
+- [The Windows comparison](tests/check_player.py) replays the original movement,
+  narrow-phase contact, response and integration blocks for **140 ticks** on the
+  starting floor. It compares horizontal/vertical position and velocity, reversal,
+  a 193.497-unit single-jump rise, landing and release. This is not a recorded
+  playthrough, nor proof of parity for every slope or corner. Old input and actor
+  states such as double jump, swimming, crouching and damage are not implemented.
+  To inspect a custom route, `terrain trace DATA_DIR MAP_FILE` reads one
+  `direction jump` pair per tick on stdin (`-1/0/1`, `0/1`). It prints
+  `x y vx vy grounded action frame facing_left`; it does not change saves.
+- [Collectibles](terrain-core/coins.cpp): the `coins` layer contains 148 small
+  and 29 big coin placements. Type 1103's property 75 selects the bonus descriptor.
+  `bonus.ini` supplies the art, contact box, animation and scores (10/50). Windows
+  routines `0x45b570` and `0x410980` handle player-only activation, deactivation
+  and award. Play keeps local session score; it does not implement original
+  pickup sound/particles, star bonuses, or save data.
+- [Checkpoints](terrain-core/checkpoints.cpp): the three type-1104 actors on
+  the `checkpoints` layer save their own MAP anchors: `(-1960,-560)`,
+  `(831,-179)` and `(3409,-82)`. No button or landing is needed. Lucky changes
+  from sleep to wake on first body contact, then cycles among six idle
+  animations. Each Lucky can set the respawn point **once**; touching A, B,
+  then A again leaves B active. The other eight layer entries are not checkpoints.
+  The Windows contact handler (`0x459090`) sets the per-instance flag and saves
+  the anchor before the wake animation finishes. The ordinary lost-life retry
+  (`0x47d9a0` -> `0x412310`) restores it on the existing hero. Keeping coins,
+  score and awake markers across a retry is consistent with that path; it was
+  not verified by playing the Windows game. The port uses a per-tick box overlap
+  and its own idle random sequence. **Respawn** stands in for the death/Continue
+  flow; there are no lives or checkpoint saves across Play sessions.
+- The installed map also places five turtle enemies, a
+  door and a flagstick. Their presence does **not** establish their runtime behavior.
+  Additional layers include `sky`, `cloud1`, `cloud2` and `decor_back1`; they are not
+  part of the terrain-only backdrop. Menus, HUD beyond score/checkpoints, later worlds and
+  transitions also remain open.
+
+**Next reference loops:** (1) observe a turtle encounter and verify patrol, contact and
+damage; (2) activate a checkpoint, die and compare the respawn; (3) verify the actual
+exit trigger, HUD and transition before claiming level completion. Work from one
+repeatable original-game action at a time; asset names alone do not prove behavior.
+
 To repeat the integration check, set `JAVA_HOME` to your JDK and install
 `Pillow` and `unicorn` into a local Python environment (test-only).
 With the build-local packages already installed on this PC:
@@ -167,6 +291,7 @@ With the build-local packages already installed on this PC:
 ```powershell
 $env:PYTHONPATH = (Resolve-Path .\build\reference-deps).Path
 py .\tests\check_terrain.py 'C:\Program Files (x86)\ToomkyGames.com\Alex Gordon' .\build\terrain
+py .\tests\check_player.py 'C:\Program Files (x86)\ToomkyGames.com\Alex Gordon' .\build\terrain
 ```
 
 ## Inspect levels with the Java reference reader
@@ -249,5 +374,5 @@ The Java format-reader checks did not execute game code.
 
 For a reproducible spot check, `map1-1` indexes as `12800 x 3000`, with 128
 definitions, 3,524 instances, 39 layers, and 124 segments. The static terrain
-subset is described above; player movement, enemies, and camera behavior have
-not been reconstructed.
+and initial playable subset are described above. Enemy interactions and
+original camera behavior have not been reconstructed.

@@ -69,15 +69,23 @@ final class GameFolder {
         }
     }
 
-    NativeLevel load() throws IOException {
-        NativeLevel level = new NativeLevel(read("maps/map1-1.map", false));
+    NativeLevel load() throws IOException { return load(false); }
+
+    NativeLevel load(boolean play) throws IOException {
+        byte[] map = read("maps/map1-1.map", false);
+        byte[] wrf = read("maps/map1-1.wrf", !play);
+        byte[] ini = wrf == null ? null : read("objects/hero/cat.ini", false);
+        NativeLevel level = new NativeLevel(map, wrf, ini, play ? read("objects/bonus/bonus.ini",false) : null,
+                play ? read("objects/checkpoint/checkpoint.ini",false) : null);
         boolean complete = false;
         try {
             for (String key : level.spriteKeys()) {
                 String jpg = key + ".jpg";
                 byte[] color = read(jpg, false);
                 int split = key.lastIndexOf('/') + 1;
-                byte[] mask = read(key.substring(0, split) + "_" + key.substring(split) + ".tga", true);
+                byte[] mask = read(key.substring(0, split) + "_" + key.substring(split) + ".tga",
+                        !key.startsWith("objects/hero/") && !key.startsWith("objects/bonus/") &&
+                        !key.startsWith("objects/checkpoint/"));
                 BitmapFactory.Options options = new BitmapFactory.Options();
                 options.inJustDecodeBounds = true;
                 BitmapFactory.decodeByteArray(color, 0, color.length, options);

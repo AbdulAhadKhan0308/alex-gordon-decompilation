@@ -42,8 +42,12 @@ final class TerrainView extends View {
     void stop() { stopped = true; }
 
     void focusPair() {
-        centerX = -1344;
-        centerY = -24;
+        focusAt(-1344,-24);
+    }
+
+    void focusAt(float x, float y) {
+        centerX = x;
+        centerY = y;
         update();
     }
 

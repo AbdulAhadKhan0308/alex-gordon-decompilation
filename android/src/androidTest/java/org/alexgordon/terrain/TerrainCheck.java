@@ -57,6 +57,9 @@ public final class TerrainCheck extends Instrumentation {
                 try { bmp.getPixels(pixels,0,128,0,0,128,48); } finally { bmp.recycle(); }
                 PairReference.checkAlpha(pixels);
             }
+            try (NativeLevel level = new GameFolder(ctx.getContentResolver(),Uri.parse(tree)).load(true)) {
+                PairReference.checkPlay(level);
+            }
             Activity activity = startActivitySync(new Intent(ctx,TerrainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
             launched = activity;
             long deadline = SystemClock.elapsedRealtime()+30000;
@@ -79,7 +82,7 @@ public final class TerrainCheck extends Instrumentation {
                 return null;
             });
             code = Activity.RESULT_OK;
-            result.putString("result","PASS: local folder, both tile positions, 6144 alpha values, drag-to-pan");
+            result.putString("result","PASS: viewer, run/jump, one-shot coins, Lucky sleep/wake pixels, checkpoint activation and respawn");
         } catch (Exception | AssertionError e) {
             result.putString("result","FAIL: "+android.util.Log.getStackTraceString(e));
         } finally {
