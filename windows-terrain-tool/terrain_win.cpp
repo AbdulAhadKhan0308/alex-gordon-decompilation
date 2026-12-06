@@ -3,6 +3,7 @@
 #include <objidl.h>
 #include <gdiplus.h>
 #include "player.hpp"
+#include "scenery.hpp"
 
 #include <algorithm>
 #include <charconv>
@@ -10,6 +11,7 @@
 #include <fstream>
 #include <iostream>
 #include <iomanip>
+#include <map>
 #include <optional>
 #include <set>
 #include <stdexcept>
@@ -118,9 +120,37 @@ int main(int argc, char** argv) {
             if (!std::cin.eof()) throw std::runtime_error("invalid trace input");
             return 0;
         }
+        if ((argc==7 || argc==9) && std::string(argv[1])=="scene") {
+            fs::path output=argv[4];
+            if (output.extension()!=".png") throw std::runtime_error("output must be a .png file");
+            auto bytes=read(argv[3]); auto map=read_map(bytes);
+            fs::path wrf=argv[3];
+            auto player=standing_player(read_player_spawn(bytes,map),read_wrf(read(wrf.replace_extension(".wrf"))),
+                                        read(fs::path(argv[2])/"objects"/"hero"/"cat.ini"));
+            int w=argc==9 ? integer(argv[7]) : 800, h=argc==9 ? integer(argv[8]) : 600;
+            Rect camera{integer(argv[5])-w/2,integer(argv[6])-h/2,w,h};
+            auto scenery=split_scenery(read_scenery_layers(bytes,map),"player");
+            Imaging imaging;
+            std::map<std::string,Image> decoded;
+            auto load=[&](const std::string& key) {
+                auto it=decoded.find(key);
+                if (it==decoded.end()) it=decoded.emplace(key,sprite(argv[2],key)).first;
+                return it->second;
+            };
+            Image img(w,h);
+            draw_scenery(img,camera,scenery.back,load);
+            draw_standing_player(img,camera,player,sprite(argv[2],player.sprite,true));
+            draw_scenery(img,camera,scenery.front,load);
+            save_png(std::move(img),output);
+            std::cout<<scenery.back.size()<<" background and "<<scenery.front.size()<<" foreground scroll groups; "
+                     <<decoded.size()<<" sprite keys; camera "<<camera.x<<","<<camera.y<<" "<<w<<"x"<<h<<" -> "<<output.string()<<"\n";
+            return 0;
+        }
         bool with_player = argc>1 && std::string(argv[1])=="player";
         if ((argc!=5 && argc!=9) || (!with_player && std::string(argv[1])!="render"))
-            throw std::runtime_error("usage: terrain inspect MAPS_DIR | terrain trace DATA_DIR MAP_FILE | terrain render|player DATA_DIR MAP_FILE OUT.png [left top width height]");
+            throw std::runtime_error("usage: terrain inspect MAPS_DIR | terrain trace DATA_DIR MAP_FILE | "
+                                     "terrain render|player DATA_DIR MAP_FILE OUT.png [left top width height] | "
+                                     "terrain scene DATA_DIR MAP_FILE OUT.png center_x center_y [width height]");
         fs::path output=argv[4];
         if (output.extension()!=".png") throw std::runtime_error("output must be a .png file");
         auto bytes=read(argv[3]);

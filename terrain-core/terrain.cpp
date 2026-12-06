@@ -1,9 +1,11 @@
 #include "terrain.hpp"
 #include "player.hpp"
 #include "map_reader.hpp"
+#include "scenery.hpp"
 
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 #include <limits>
 #include <map>
 #include <optional>
@@ -20,6 +22,12 @@ struct Definition {
     std::array<unsigned,4> alpha{255,255,255,255};
 };
 
+// Sprite-backed classes drawn as quads: 200 static, 201 water, 202 reflection, 203 waterline,
+// 204 swaying decor and 213 cloud. The port draws all of them statically.
+bool is_scenery_type(unsigned type) {
+    return type==200 || type==201 || type==202 || type==203 || type==204 || type==213;
+}
+
 }
 
 // Accept only a literal asset key, never interpret a map or INI string as a host path.
@@ -28,7 +36,7 @@ std::string sprite_key(std::string s) {
         if (ch >= 'A' && ch <= 'Z') ch += 'a' - 'A';
         if (ch == '\\') ch = '/';
     }
-    if (s.size() <= 9 || s.compare(0,5,"data/") != 0 || s.substr(s.size()-4) != ".tga")
+    if (s.size() <= 9 || s.compare(0,5,"data/") != 0 || (s.substr(s.size()-4) != ".tga" && s.substr(s.size()-4) != ".jpg"))
         throw std::runtime_error("invalid sprite key: " + s);
     auto key = s.substr(5,s.size()-9);
     if (key.front()=='/' || key.back()=='/' || key.find("//")!=std::string::npos ||
@@ -78,9 +86,10 @@ Tile read_tile(const Bytes& bytes, Block b, const Definition& d, unsigned index)
             seen |= 1u << k;
         }
     }
-    if (seen != 127 || values[6] != 0 || values[4] <= 0 || values[5] <= 0 || t.layer.empty())
+    if (seen != 127 || values[4] <= 0 || values[5] <= 0 || t.layer.empty())
         throw std::runtime_error("incomplete or unsupported tile transform at instance " + std::to_string(index));
     t.x=values[0]; t.y=values[1]; t.ox=values[2]; t.oy=values[3]; t.width=values[4]; t.height=values[5];
+    t.angle=values[6];
     return t;
 }
 
@@ -98,6 +107,36 @@ void over(Pixel& dst, Pixel src) {
     unsigned s = src.a*255u, d = dst.a*(255u-src.a), a = s+d;
     auto blend = [&](unsigned x, unsigned y) { return std::uint8_t((x*s + y*d + a/2)/a); };
     dst = {blend(src.r,dst.r),blend(src.g,dst.g),blend(src.b,dst.b),std::uint8_t((a+127)/255)};
+}
+
+Pixel lit(const Tile& t, Pixel s, double u, double v) {
+    auto color=[&](std::uint8_t Pixel::*c) { return rounded((s.*c)*shade(t.diffuse,c,u,v)/255+shade(t.additive,c,u,v)); };
+    return {color(&Pixel::r),color(&Pixel::g),color(&Pixel::b),rounded(s.a*shade(t.diffuse,&Pixel::a,u,v)/255)};
+}
+
+// Rotates the quad's local rectangle around its anchor. Positive degrees turn counter-clockwise on
+// screen (Game.exe 0x40782c: world = anchor + (c*u + s*v, -s*u + c*v)).
+template<class Texture>
+void draw_rotated(Image& out, Rect view, const Tile& t, Texture texture) {
+    const double rad=t.angle*3.14159265358979323846/180, c=std::cos(rad), s=std::sin(rad);
+    double lo_x=1e30, lo_y=1e30, hi_x=-1e30, hi_y=-1e30;
+    for (double lx : {double(t.ox),double(t.ox)+t.width}) for (double ly : {double(t.oy),double(t.oy)+t.height}) {
+        double wx=t.x+lx*c+ly*s, wy=t.y-lx*s+ly*c;
+        lo_x=std::min(lo_x,wx); hi_x=std::max(hi_x,wx); lo_y=std::min(lo_y,wy); hi_y=std::max(hi_y,wy);
+    }
+    auto edge=[](double v, int limit){ return int(std::clamp(std::floor(v),0.0,double(limit))); };
+    int x0=edge(lo_x-view.x,view.w), x1=edge(hi_x-view.x+1,view.w), y0=edge(lo_y-view.y,view.h), y1=edge(hi_y-view.y+1,view.h);
+    if (x1<=x0 || y1<=y0) return;
+    const Image& img=texture();
+    for (int y=y0; y<y1; ++y) for (int x=x0; x<x1; ++x) {
+        double dx=x+0.5+view.x-t.x, dy=y+0.5+view.y-t.y;
+        double u=(dx*c-dy*s-t.ox)/t.width, v=(dx*s+dy*c-t.oy)/t.height;
+        if (u<0 || u>=1 || v<0 || v>=1) continue;
+        int sx=std::min(img.w-1,int(u*img.w)), sy=std::min(img.h-1,int(v*img.h));
+        if (t.flip_x) sx=img.w-1-sx;
+        if (t.flip_y) sy=img.h-1-sy;
+        over(out.pixels[std::size_t(y)*out.w+x],lit(t,img.pixels[std::size_t(sy)*img.w+sx],u,v));
+    }
 }
 }
 
@@ -155,6 +194,8 @@ std::vector<Tile> read_terrain(const Bytes& bytes, const Map& m) {
             if (!d) d = read_definition(bytes,prototype);
             auto tile = read_tile(bytes,instance,*d,id-1);
             if (tile.layer != name) throw std::runtime_error("terrain layer name mismatch");
+            if (tile.angle != 0)
+                throw std::runtime_error("incomplete or unsupported tile transform at instance " + std::to_string(id-1));
             result.push_back(std::move(tile));
         }
     }
@@ -165,7 +206,49 @@ std::vector<Tile> read_terrain(const Bytes& bytes, const Map& m) {
 Point detail::placed_anchor(const Bytes& bytes, Block instance, unsigned index, const std::string& layer) {
     auto marker=read_tile(bytes,instance,Definition{},index);
     if (marker.layer!=layer) throw std::runtime_error("unexpected placement layer: "+marker.layer);
+    if (marker.angle!=0) throw std::runtime_error("rotated actor placement at instance "+std::to_string(index));
     return {marker.x,marker.y};
+}
+
+std::vector<SceneryLayer> read_scenery_layers(const Bytes& bytes, const Map& map) {
+    std::vector<std::optional<Definition>> defs(map.definitions.size());
+    std::vector<bool> seen(map.instances.size());
+    std::vector<SceneryLayer> layers;
+    for (const auto& block : map.layers) {
+        Reader r(bytes,block.payload,block.end);
+        r.skip(30);
+        auto& layer=layers.emplace_back();
+        layer.name=r.text();
+        std::vector<unsigned> members(r.u16());
+        for (auto& id : members) {
+            id=r.u16();
+            if (!id || id>map.instances.size() || seen[id-1]) throw std::runtime_error("invalid or repeated layer member");
+            seen[id-1]=true;
+        }
+        while (!r.done()) {
+            auto p=property(r);
+            if (p.id==46) { p.expect(6); layer.flag46=p.integer!=0; }
+            if (p.id==49 || p.id==50) {
+                p.expect(7);
+                float f;
+                static_assert(sizeof f==sizeof p.integer);
+                std::memcpy(&f,&p.integer,sizeof f);
+                if (!std::isfinite(f) || std::abs(f)>16) throw std::runtime_error("invalid layer scroll factor");
+                (p.id==49 ? layer.scroll_x : layer.scroll_y)=f;
+            }
+        }
+        for (auto id : members) {
+            const auto& instance=map.instances[id-1];
+            const auto& prototype=map.definitions.at(instance.tag);
+            if (!is_scenery_type(prototype.tag)) continue;
+            auto& d=defs[instance.tag];
+            if (!d) d=read_definition(bytes,prototype);
+            auto quad=read_tile(bytes,instance,*d,id-1);
+            if (quad.layer!=layer.name) throw std::runtime_error("scenery layer name mismatch");
+            layer.quads.push_back(std::move(quad));
+        }
+    }
+    return layers;
 }
 
 Point read_player_spawn(const Bytes& bytes, const Map& map) {
@@ -214,13 +297,17 @@ Image render(const std::vector<Tile>& tiles, Rect view, const LoadSprite& load) 
     Image out(view.w,view.h);
     std::map<std::string,Image> sprites;
     for (const auto& t : tiles) {
+        auto texture=[&]() -> const Image& {
+            auto it = sprites.find(t.sprite);
+            if (it == sprites.end()) it = sprites.emplace(t.sprite,load(t.sprite)).first;
+            return it->second;
+        };
+        if (t.angle != 0) { draw_rotated(out,view,t,texture); continue; }
         double left = double(t.x+t.ox)-view.x, top = double(t.y+t.oy)-view.y;
         auto edge = [](double v, int limit){ return int(std::clamp(std::ceil(v-0.5),0.0,double(limit))); };
         int x0=edge(left,view.w), x1=edge(left+t.width,view.w), y0=edge(top,view.h), y1=edge(top+t.height,view.h);
         if (x1<=x0 || y1<=y0) continue;
-        auto it = sprites.find(t.sprite);
-        if (it == sprites.end()) it = sprites.emplace(t.sprite,load(t.sprite)).first;
-        const auto& img = it->second;
+        const auto& img = texture();
         auto wrap = [](int n, int size){ int mod = n%size; return mod<0 ? mod+size : mod; };
         for (int y=y0; y<y1; ++y) for (int x=x0; x<x1; ++x) {
             double u=(x+0.5-left)/t.width, v=(y+0.5-top)/t.height;
@@ -228,13 +315,20 @@ Image render(const std::vector<Tile>& tiles, Rect view, const LoadSprite& load) 
             int sy=t.repeat ? wrap(int(std::floor(y+0.5+view.y)),img.h) : int(v*img.h);
             if (t.flip_x) sx=img.w-1-sx;
             if (t.flip_y) sy=img.h-1-sy;
-            auto s = img.pixels[std::size_t(sy)*img.w+sx];
-            auto color=[&](std::uint8_t Pixel::*c) { return rounded((s.*c)*shade(t.diffuse,c,u,v)/255+shade(t.additive,c,u,v)); };
-            Pixel lit{color(&Pixel::r),color(&Pixel::g),color(&Pixel::b),rounded(s.a*shade(t.diffuse,&Pixel::a,u,v)/255)};
-            over(out.pixels[std::size_t(y)*out.w+x],lit);
+            over(out.pixels[std::size_t(y)*out.w+x],lit(t,img.pixels[std::size_t(sy)*img.w+sx],u,v));
         }
     }
     return out;
+}
+
+void composite(Image& target, const Image& source, int sx, int sy) {
+    if (sx<0 || sy<0 || std::int64_t(sx)+target.w>source.w || std::int64_t(sy)+target.h>source.h)
+        throw std::runtime_error("composited region outside source image");
+    for (int y=0; y<target.h; ++y) {
+        const auto* src=source.pixels.data()+std::size_t(sy+y)*source.w+sx;
+        auto* dst=target.pixels.data()+std::size_t(y)*target.w;
+        for (int x=0; x<target.w; ++x) over(dst[x],src[x]);
+    }
 }
 
 void draw_player_frame(Image& out, Rect view, Point anchor, const Image& strip, int frames, int frame,

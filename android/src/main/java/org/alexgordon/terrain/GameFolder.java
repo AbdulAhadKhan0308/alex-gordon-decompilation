@@ -71,6 +71,52 @@ final class GameFolder {
 
     NativeLevel load() throws IOException { return load(false); }
 
+    private static String maskPath(String path) {
+        int split=path.lastIndexOf('/')+1;
+        return path.substring(0,split)+"_"+path.substring(split);
+    }
+
+    private Bitmap decode(String path) throws IOException {
+        byte[] data=read(path,false);
+        BitmapFactory.Options opts=new BitmapFactory.Options();
+        opts.inJustDecodeBounds=true;
+        BitmapFactory.decodeByteArray(data,0,data.length,opts);
+        if (opts.outWidth<=0 || opts.outHeight<=0 || (long)opts.outWidth*opts.outHeight>4*1024*1024)
+            throw new IOException("Invalid image dimensions: "+path);
+        opts.inJustDecodeBounds=false;
+        opts.inScaled=false;
+        opts.inPreferredConfig=Bitmap.Config.ARGB_8888;
+        Bitmap bitmap=BitmapFactory.decodeByteArray(data,0,data.length,opts);
+        if (bitmap==null) throw new IOException("Cannot decode "+path);
+        return bitmap;
+    }
+
+    // Interface sprites have a same-format grayscale companion (GIF or JPEG), not a TGA mask.
+    private Bitmap hudSprite(String path) throws IOException {
+        Bitmap color=decode(path);
+        try {
+            Bitmap mask=decode(maskPath(path));
+            try {
+                int w=color.getWidth(), h=color.getHeight();
+                if (w!=mask.getWidth() || h!=mask.getHeight()) throw new IOException("HUD mask size differs: "+path);
+                int[] pixels=new int[w*h], row=new int[w];
+                color.getPixels(pixels,0,w,0,0,w,h);
+                for (int y=0;y<h;y++) {
+                    mask.getPixels(row,0,w,0,y,w,1);
+                    for (int x=0;x<w;x++) pixels[y*w+x]=(pixels[y*w+x]&0x00ffffff)|((row[x]&255)<<24);
+                }
+                Bitmap result=Bitmap.createBitmap(pixels,w,h,Bitmap.Config.ARGB_8888);
+                result.setDensity(Bitmap.DENSITY_NONE);
+                return result;
+            } finally { mask.recycle(); }
+        } finally { color.recycle(); }
+    }
+
+    PlayHud loadHud() throws IOException {
+        return new PlayHud(hudSprite("images/gamemenu/score.gif"),hudSprite("images/gamemenu/stars.jpg"),
+                hudSprite("images/font/posterbodonibt.gif"));
+    }
+
     NativeLevel load(boolean play) throws IOException {
         byte[] map = read("maps/map1-1.map", false);
         byte[] wrf = read("maps/map1-1.wrf", !play);
@@ -80,23 +126,10 @@ final class GameFolder {
         boolean complete = false;
         try {
             for (String key : level.spriteKeys()) {
-                String jpg = key + ".jpg";
-                byte[] color = read(jpg, false);
-                int split = key.lastIndexOf('/') + 1;
-                byte[] mask = read(key.substring(0, split) + "_" + key.substring(split) + ".tga",
+                byte[] mask = read(maskPath(key + ".tga"),
                         !key.startsWith("objects/hero/") && !key.startsWith("objects/bonus/") &&
                         !key.startsWith("objects/checkpoint/"));
-                BitmapFactory.Options options = new BitmapFactory.Options();
-                options.inJustDecodeBounds = true;
-                BitmapFactory.decodeByteArray(color, 0, color.length, options);
-                if (options.outWidth <= 0 || options.outHeight <= 0 ||
-                        (long) options.outWidth * options.outHeight > 4 * 1024 * 1024)
-                    throw new IOException("Invalid image dimensions: " + jpg);
-                options.inJustDecodeBounds = false;
-                options.inScaled = false;
-                options.inPreferredConfig = Bitmap.Config.ARGB_8888;
-                Bitmap bitmap = BitmapFactory.decodeByteArray(color, 0, color.length, options);
-                if (bitmap == null) throw new IOException("Cannot decode " + jpg);
+                Bitmap bitmap=decode(key + ".jpg");
                 try {
                     int w = bitmap.getWidth(), h = bitmap.getHeight();
                     int[] pixels = new int[w * h];

@@ -1,6 +1,8 @@
 #include "player.hpp"
-#include "coins.hpp"
+#include "collectibles.hpp"
 #include "checkpoints.hpp"
+#include "scenery.hpp"
+#include "camera.hpp"
 #include <jni.h>
 #include <algorithm>
 #include <cmath>
@@ -16,12 +18,12 @@ struct Scene {
     std::optional<ag::StandingPlayer> player;
     std::optional<ag::PlatformPlayer> motion;
     std::vector<ag::Segment> lines;
-    std::vector<ag::Coin> coins;
+    ag::LevelCollectibles loot;
     ag::Checkpoints checkpoints;
+    ag::Scenery scenery;
+    ag::FollowCamera camera;
+    int map_w{}, map_h{};
     std::uint64_t ticks{};
-    unsigned score{};
-    ag::Rect cached_area{};
-    std::optional<ag::Image> background;
     std::set<std::string> keys;
     std::unordered_map<std::string, ag::Image> textures;
 };
@@ -58,6 +60,14 @@ jintArray integers(JNIEnv* env, const jint* data, jsize size) {
     if (result) env->SetIntArrayRegion(result, 0, size, data);
     return result;
 }
+
+jintArray pixels_of(JNIEnv* env, const ag::Image& img) {
+    std::vector<jint> out(img.pixels.size());
+    std::transform(img.pixels.begin(),img.pixels.end(),out.begin(),[](ag::Pixel p){
+        return jint((std::uint32_t(p.a)<<24)|(std::uint32_t(p.r)<<16)|(std::uint32_t(p.g)<<8)|p.b);
+    });
+    return integers(env,out.data(),static_cast<jsize>(out.size()));
+}
 }
 
 extern "C" JNIEXPORT jlong JNICALL
@@ -78,11 +88,17 @@ Java_org_alexgordon_terrain_NativeLevel_open(JNIEnv* env, jclass, jbyteArray map
                 s->motion=ag::platform_player(*s->player,cat);
                 s->lines=std::move(lines);
                 for (const auto& a:s->motion->animations) s->keys.insert(a.sprite);
-                s->coins=ag::read_coins(data,index,bytes(env,bonus));
-                for (const auto& key:ag::coin_sprite_keys(s->coins)) s->keys.insert(key);
+                s->loot=ag::read_collectibles(data,index,bytes(env,bonus));
+                for (const auto& c:s->loot.items) s->keys.insert(c.sprite);
                 s->checkpoints=ag::read_checkpoints(data,index,bytes(env,checkpoint));
                 if (!s->checkpoints.markers.empty())
                     for (const auto& a:s->checkpoints.animations) s->keys.insert(a.sprite);
+                s->scenery=ag::split_scenery(ag::read_scenery_layers(data,index),"player");
+                for (const auto* groups : {&s->scenery.back,&s->scenery.front})
+                    for (const auto& g:*groups) for (const auto& q:g.quads) s->keys.insert(q.sprite);
+                s->map_w=index.width;
+                s->map_h=index.height;
+                s->camera.snap(ag::camera_target(*s->motion));
             }
         } else if (bonus || checkpoint) {
             throw std::runtime_error("Play needs level collision and hero data");
@@ -171,13 +187,13 @@ Java_org_alexgordon_terrain_NativeLevel_step(JNIEnv* env, jclass, jlong handle, 
         auto& p=*s.motion;
         for (int i=0;i<ticks;i++) {
             ag::step_player(p,s.lines,direction,i==0 && jump);
+            s.camera.follow(ag::camera_target(p));
             s.checkpoints.step(p);
-            auto hit=ag::collect_coins(s.coins,{int(std::floor(p.position.x))+p.body.x,
+            s.loot.collect({int(std::floor(p.position.x))+p.body.x,
                 int(std::floor(p.position.y))+p.body.y,p.body.w,p.body.h});
-            s.score+=hit.score;
             ++s.ticks;
         }
-        return static_cast<jint>(s.score);
+        return static_cast<jint>(s.loot.score);
     });
 }
 
@@ -187,16 +203,31 @@ Java_org_alexgordon_terrain_NativeLevel_respawnAtCheckpoint(JNIEnv* env, jclass,
         auto& s=scene(handle);
         if (!s.motion) throw std::runtime_error("respawn requires Play mode");
         ag::respawn_player(*s.motion,s.checkpoints.respawn_anchor(s.player->spawn));
+        // Port choice: snap like the camera's lock path rather than scrolling back across the level.
+        s.camera.snap(ag::camera_target(*s.motion));
         return 1;
     });
 }
 
-extern "C" JNIEXPORT jint JNICALL
-Java_org_alexgordon_terrain_NativeLevel_currentCheckpoint(JNIEnv* env, jclass, jlong handle) {
-    return jni<jint>(env,0,[&] {
+extern "C" JNIEXPORT jintArray JNICALL
+Java_org_alexgordon_terrain_NativeLevel_view(JNIEnv* env, jclass, jlong handle, jint w, jint h) {
+    return jni<jintArray>(env,nullptr,[&] {
         auto& s=scene(handle);
-        if (!s.motion) throw std::runtime_error("checkpoint requires Play mode");
-        return static_cast<jint>(s.checkpoints.current);
+        if (!s.motion) throw std::runtime_error("camera requires Play mode");
+        auto v=ag::camera_view(s.camera,s.map_w,s.map_h,w,h);
+        const jint origin[]={v.x,v.y};
+        return integers(env,origin,2);
+    });
+}
+
+extern "C" JNIEXPORT jintArray JNICALL
+Java_org_alexgordon_terrain_NativeLevel_progress(JNIEnv* env, jclass, jlong handle) {
+    return jni<jintArray>(env,nullptr,[&] {
+        auto& s=scene(handle);
+        if (!s.motion) throw std::runtime_error("level progress requires Play mode");
+        jint values[]={jint(s.loot.coins),jint(s.loot.total_coins),jint(s.loot.stars),jint(s.loot.star_slots),
+                       jint(s.loot.score),jint(s.checkpoints.current)};
+        return integers(env,values,6);
     });
 }
 
@@ -211,45 +242,28 @@ Java_org_alexgordon_terrain_NativeLevel_pixels(JNIEnv* env, jclass, jlong handle
             return it->second;
         };
         ag::Rect view{x,y,w,h};
-        auto background=[&]() {
-            if (!s.motion) return ag::render(s.tiles,view,texture);
-            // Cache only static terrain. Every Play frame redraws the actors and remaining pickups.
-            constexpr int margin=64;
-            auto& area=s.cached_area;
-            if (!s.background || x<area.x || y<area.y || jlong(x)+w>jlong(area.x)+area.w ||
-                jlong(y)+h>jlong(area.y)+area.h) {
-                if (std::abs(jlong(x))>10000000 || std::abs(jlong(y))>10000000 || w>4096 || h>4096)
-                    throw std::runtime_error("unsupported Play viewport");
-                ag::Rect next{x-margin,y-margin,w+2*margin,h+2*margin};
-                s.background=ag::render(s.tiles,next,texture);
-                area=next;
-            }
-            ag::Image out(w,h);
-            for (int row=0; row<h; ++row)
-                std::copy_n(s.background->pixels.data()+std::size_t(y-area.y+row)*area.w+(x-area.x),w,
-                            out.pixels.data()+std::size_t(row)*w);
-            return out;
-        };
-        auto img=background();
-        if (s.motion) {
-            for (const auto& m:s.checkpoints.markers) {
-                const auto& a=s.checkpoints.animations[m.clip];
-                ag::draw_player_frame(img,view,m.anchor,texture(a.sprite),a.frames,m.phase/1024,a.offset_x,a.offset_y,false);
-            }
-            const auto& p=*s.motion;
-            const auto& a=p.clip();
-            const auto& strip=texture(a.sprite);
-            int ox=p.face_left ? 2*p.body.x+p.body.w-strip.w-a.offset_x : a.offset_x;
-            ag::draw_player_frame(img,view,p.position,strip,a.frames,p.phase/1024,ox,a.offset_y,p.face_left);
-            ag::draw_coins(img,view,s.coins,texture,s.ticks);
-        } else if (s.player) {
-            ag::draw_standing_player(img,view,*s.player,texture(s.player->sprite));
+        if (!s.motion) {
+            auto img=ag::render(s.tiles,view,texture);
+            if (s.player) ag::draw_standing_player(img,view,*s.player,texture(s.player->sprite));
+            return pixels_of(env,img);
         }
-        std::vector<jint> out(img.pixels.size());
-        std::transform(img.pixels.begin(),img.pixels.end(),out.begin(),[](ag::Pixel p){
-            return jint((std::uint32_t(p.a)<<24)|(std::uint32_t(p.r)<<16)|(std::uint32_t(p.g)<<8)|p.b);
-        });
-        return integers(env,out.data(),static_cast<jsize>(out.size()));
+        if (std::abs(jlong(x))>10000000 || std::abs(jlong(y))>10000000 || w>4096 || h>4096)
+            throw std::runtime_error("unsupported Play viewport");
+        // Each scroll group caches its own layer-space render; actors are redrawn every frame.
+        ag::Image img(w,h);
+        ag::draw_scenery(img,view,s.scenery.back,texture);
+        for (const auto& m:s.checkpoints.markers) {
+            const auto& a=s.checkpoints.animations[m.clip];
+            ag::draw_player_frame(img,view,m.anchor,texture(a.sprite),a.frames,m.phase/1024,a.offset_x,a.offset_y,false);
+        }
+        const auto& p=*s.motion;
+        const auto& a=p.clip();
+        const auto& strip=texture(a.sprite);
+        int ox=p.face_left ? 2*p.body.x+p.body.w-strip.w-a.offset_x : a.offset_x;
+        ag::draw_player_frame(img,view,p.position,strip,a.frames,p.phase/1024,ox,a.offset_y,p.face_left);
+        ag::draw_collectibles(img,view,s.loot,texture,s.ticks);
+        ag::draw_scenery(img,view,s.scenery.front,texture);
+        return pixels_of(env,img);
     });
 }
 

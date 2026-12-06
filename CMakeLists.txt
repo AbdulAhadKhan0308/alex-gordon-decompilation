@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.16)
 project(alex_terrain LANGUAGES CXX)
 
-add_library(terrain_core terrain-core/terrain.cpp terrain-core/player.cpp terrain-core/movement.cpp terrain-core/coins.cpp terrain-core/checkpoints.cpp)
+add_library(terrain_core terrain-core/terrain.cpp terrain-core/player.cpp terrain-core/movement.cpp terrain-core/collectibles.cpp terrain-core/checkpoints.cpp terrain-core/scenery.cpp terrain-core/camera.cpp)
 target_include_directories(terrain_core PUBLIC terrain-core)
 target_compile_features(terrain_core PUBLIC cxx_std_17)
 
@@ -41,4 +41,7 @@ if(BUILD_TESTING)
   add_executable(checkpoints_test tests/checkpoints_test.cpp)
   target_link_libraries(checkpoints_test PRIVATE terrain_core)
   add_test(NAME checkpoints COMMAND checkpoints_test)
+  add_executable(scenery_test tests/scenery_test.cpp)
+  target_link_libraries(scenery_test PRIVATE terrain_core)
+  add_test(NAME scenery COMMAND scenery_test)
 endif()

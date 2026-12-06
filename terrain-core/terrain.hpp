@@ -24,7 +24,7 @@ struct Pixel { std::uint8_t r{}, g{}, b{}, a{}; };
 struct Tile {
     unsigned instance{};
     std::string sprite, layer;
-    float x{}, y{}, ox{}, oy{}, width{}, height{};
+    float x{}, y{}, ox{}, oy{}, width{}, height{}, angle{};
     bool flip_x{}, flip_y{}, repeat{};
     std::array<Pixel, 4> diffuse{}, additive{};
 };
@@ -40,4 +40,6 @@ void apply_mask(Image& color, const Bytes& tga);
 Rect bounds(const std::vector<Tile>& tiles);
 using LoadSprite = std::function<Image(const std::string& key)>;
 Image render(const std::vector<Tile>& tiles, Rect viewport, const LoadSprite& load);
+// Alpha-blend the target-sized region of source starting at (source_x, source_y) over target.
+void composite(Image& target, const Image& source, int source_x, int source_y);
 }

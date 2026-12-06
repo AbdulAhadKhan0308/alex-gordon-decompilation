@@ -1,7 +1,7 @@
 # Alex Gordon level formats and terrain renderer
 
 The Android app has a terrain inspector and a playable level-one prototype:
-run, jump, collect coins and wake Lucky to set a checkpoint. It uses the original files
+run, jump, collect coins and level stars, and wake Lucky to set a checkpoint. It uses the original files
 you select, not bundled artwork. The Windows inspector and Android use the
 same C++ core. The Java reference reader is for verification only.
 This is not yet a full game or a level-completion port.
@@ -26,11 +26,14 @@ delegate one question to each in parallel:
 | Agent | Example assignment |
 | --- | --- |
 | [gameplay-researcher](.github/agents/gameplay-researcher.agent.md) | "Observe the first turtle: what changes after a side hit versus a stomp?" |
+| [gameplay-researcher](.github/agents/gameplay-researcher.agent.md), with footage | "In my longplay video, what is on screen in level 1 that the port does not draw yet?" |
 | [file-researcher](.github/agents/file-researcher.agent.md) | "Trace the turtle's contact handler and identify the condition that separates those outcomes." |
 
 Only the gameplay researcher controls the Windows game, with Computer Use
-enabled. It can use the current player profile. If its session has no desktop controls, give it a
-recording or have the main chat perform the scenario. The file researcher uses
+enabled. It can use the current player profile. It can also study a gameplay
+video you name: it extracts timestamped stills into the ignored `build\footage\`
+folder and renders the same spot with `terrain scene` for a side-by-side
+comparison. If neither is available, have the main chat perform the scenario. The file researcher uses
 local assets and, when needed, the configured `rea` MCP server. The main chat
 compares both reports, implements the feature, and runs the Android checks.
 These profiles do not start background processes or change any permissions.
@@ -54,6 +57,9 @@ The app needs Android 8.0+ and an `arm64-v8a` phone or `x86_64` emulator.
    .\android\gradlew.bat -p android installDebug
    ```
    The APK output directory is `android\build\outputs\apk\debug`.
+   If you use VS Code, open the repository root and build `assembleDebug` once.
+   C/C++ IntelliSense uses the generated ARM64 compile commands to find the
+   Android NDK headers, including `jni.h`.
 3. Copy your own game's `data` folder to **Documents\AlexGordon\data** on the
    device. For just level 1 you need only this subset, with directories intact:
    ```text
@@ -77,15 +83,19 @@ The app needs Android 8.0+ and an `arm64-v8a` phone or `x86_64` emulator.
 5. To **Play level 1**, also supply the following files from your installation:
    - Under `objects\hero\normal`: `run`, `jump_up`, and `jump_down`, each as
      a `.jpg` plus its corresponding `_<name>.tga` mask.
-   - Under `objects\bonus`: `bonus.ini`, `coin_small.jpg`, `_coin_small.tga`,
-     `coin_big.jpg`, and `_coin_big.tga`.
+   - Under `objects\bonus`: `bonus.ini` and the `coin_small`, `coin_big` and
+     `superstar` sheets, each as a `.jpg` and its `_<name>.tga` mask.
+   - Under `images\gamemenu`: `score.gif`, `_score.gif`, `stars.jpg`, `_stars.jpg`.
+     Under `images\font`: `PosterBodoniBT.gif` and `_PosterBodoniBT.gif`.
    - Copy the entire `objects\checkpoint` folder (the INI and all eight
-     JPEG / underscore-mask pairs). If you already copied `data` in full,
-     no additional files are needed.
+     JPEG / underscore-mask pairs).
+   - For the scenery, copy these folders: `design1\water`, `design1\decor`,
+     `design2\decor`, `design3\decor`, `design6\decor` and `objects\other`.
+     If you already copied `data` in full, no additional files are needed.
    Hold **Left** or **Right**, then tap **Jump**. On a PC emulator the arrow
    keys (or A/D) and Space also work. Touch a sleeping Lucky to wake him and
    set your checkpoint. **Respawn** returns Alex there, or to the level start
-   if none is active. Collected coins and score are kept. **Viewer**
+   if none is active. Money, coins, and level stars are kept across respawns. **Viewer**
    returns to the inspection view. Each Play session starts over. The original
    terrain/standing preview still works without the additional Play assets.
 
@@ -113,7 +123,9 @@ pixel): `74ec8823477750c999bb2aa750b59861c74557366c5efce819515ed8e9215e7c`.
 It also runs right from spawn, jumps onto the platform at `y=-150`, and
 verifies two small coins at `x=-5253` and `-5197` award 10 points each, once.
 It retries from the start, takes the upper platforms to Lucky 1, checks pixels
-from the sleep/wake sheets, retries at `(-1960,-560)` and lands at `y=-513`. A desktop
+from the sleep/wake sheets, retries at `(-1960,-560)` and lands at `y=-513`.
+From there it jumps to the shelf holding the star at `(-543,-613)`, checks the
+HUD numeral and retries without collecting it twice. A desktop
 JVM/Android framework simulation is a separate check; it does not prove the
 APK ran on a phone.
 
@@ -243,7 +255,7 @@ contact commit `0x414540`
   horizontal velocity when the input changes, then accelerates up to 3 world units/tick.
   Normal jump (`0x41bf70`) uses an initial impulse and 50 decreasing thrust ticks,
   not a constant guessed launch velocity. WRF solids stop movement; one-way platforms
-  can be crossed from below. The mobile touch layout, camera framing, sampled pickup
+  can be crossed from below. The mobile touch layout, sampled pickup
   overlap and swept-box solver are port implementations, not recovered source.
 - [The Windows comparison](tests/check_player.py) replays the original movement,
   narrow-phase contact, response and integration blocks for **140 ticks** on the
@@ -254,12 +266,24 @@ contact commit `0x414540`
   To inspect a custom route, `terrain trace DATA_DIR MAP_FILE` reads one
   `direction jump` pair per tick on stdin (`-1/0/1`, `0/1`). It prints
   `x y vx vy grounded action frame facing_left`; it does not change saves.
-- [Collectibles](terrain-core/coins.cpp): the `coins` layer contains 148 small
-  and 29 big coin placements. Type 1103's property 75 selects the bonus descriptor.
-  `bonus.ini` supplies the art, contact box, animation and scores (10/50). Windows
+- [Collectibles](terrain-core/collectibles.cpp): the `coins` layer contains 148 small
+  coins, 29 big coins and three level stars. Type 1103's property 75 selects
+  the bonus descriptor. Subtype 18 uses `[lucky_star]` (`0x41038B`); property
+  157 identifies which star was taken, independently of pickup order. `bonus.ini`
+  supplies the art, contact box, animation and scores (10/50 for coins, zero for a level star). Windows
   routines `0x45b570` and `0x410980` handle player-only activation, deactivation
-  and award. Play keeps local session score; it does not implement original
-  pickup sound/particles, star bonuses, or save data.
+  and award. Play does not implement original pickup sounds, rotating glow
+  effects, armor, or importing Windows profile saves.
+- [Gameplay HUD](android/src/main/java/org/alexgordon/terrain/PlayHud.java):
+  the money bag shows **points**, not the number of objects picked up. Small
+  and big coins both increment the separate Android `Coins: n/177` tally by
+  one. The star plate shows **one numeral**, not three empty slots. The two
+  screen-space plates, grayscale masks and bitmap digits come from the user's
+  game data. Layout and formatting follow the installed 800 x 600 Windows
+  build (`game_menu.ini` sections `scores` / `star` and native draws `0x47A524`
+  / `0x47AB93`). The phone scales the overlay uniformly with viewport width;
+  touch controls and manual respawn remain port features. Counts
+  start fresh each Play session; the original menu is not recreated.
 - [Checkpoints](terrain-core/checkpoints.cpp): the three type-1104 actors on
   the `checkpoints` layer save their own MAP anchors: `(-1960,-560)`,
   `(831,-179)` and `(3409,-82)`. No button or landing is needed. Lucky changes
@@ -273,11 +297,39 @@ contact commit `0x414540`
   not verified by playing the Windows game. The port uses a per-tick box overlap
   and its own idle random sequence. **Respawn** stands in for the death/Continue
   flow; there are no lives or checkpoint saves across Play sessions.
-- The installed map also places five turtle enemies, a
-  door and a flagstick. Their presence does **not** establish their runtime behavior.
-  Additional layers include `sky`, `cloud1`, `cloud2` and `decor_back1`; they are not
-  part of the terrain-only backdrop. Menus, HUD beyond score/checkpoints, later worlds and
-  transitions also remain open.
+- [Scenery](terrain-core/scenery.cpp): Play draws every sprite layer of the map
+  in its original order, not just the two terrain layers: sky and underwater
+  backdrop, distant treeline and sea, clouds, dunes, palms, signs, bushes and
+  foreground palms. Lucky, Alex and the pickups are drawn between the layers
+  before and after the `player` layer. Each layer's properties 49/50 are its
+  horizontal and vertical scroll factors (sky 0.2, terrain 1, nearest palms
+  1.6). The camera is centered:
+  `screen = world - camera_center * factor + view_size / 2`. Evidence: the
+  water, waterline and gradient strips are authored 800 px wide at `x=-401`
+  with horizontal factor 0, so they cover the 800 px screen only if the camera is
+  centered; an 800 x 600 render of the start also lines up with gameplay
+  footage. Game.exe confirms both rules (`0x407a07`; layer factors `0x408910`);
+  property 46 is not read at runtime. Rotated sprites turn **counter-clockwise**
+  about their anchor for positive angles (`0x40782c`); the -45 degree arrow
+  beside the first Lucky points down-right, as in the footage. Consecutive layers with the same factors are cached as
+  one image, so a phone frame only composites about 13 cached layers.
+  `terrain scene DATA_DIR MAP_FILE OUT.png center_x center_y [width height]`
+  writes the same composite on Windows.
+- [Camera](terrain-core/camera.cpp) follows the hero's body centre, `(x, y-65)`.
+  It holds inside a 30 px horizontal / 80 px vertical dead zone, catches up by
+  `(gap-30)^3/100^2` and `(gap-80)^3/80^2`, and jumps when the gap exceeds 130 /
+  160 px (`0x437e60`). It is clamped to the MAP size centred on the origin
+  (`0x438370`; 12800 x 3000 for level 1). The port steps it with each 10 ms
+  tick, snaps it on Respawn, and omits the original 120 px movement lead and
+  shake, whose inputs are not identified yet.
+- Not yet reproduced: bush sway (type 204
+  stores spring settings), cloud drift (type 213), animated water and
+  reflections (201-203, drawn as still images), water caustics (1127), the exit
+  door and flagstick, and the bottom HUD (lives, health, level label, MENU).
+- The installed map also places five turtle enemies; their presence does **not**
+  establish their runtime behavior. The penguins seen in gameplay footage are
+  Trams, the tutorial guide (the eight type-207 markers). Swimming, menus,
+  later worlds and transitions also remain open.
 
 **Next reference loops:** (1) observe a turtle encounter and verify patrol, contact and
 damage; (2) activate a checkpoint, die and compare the respawn; (3) verify the actual

@@ -1,4 +1,4 @@
-#include "coins.hpp"
+#include "collectibles.hpp"
 
 #include <algorithm>
 #include <filesystem>
@@ -22,7 +22,9 @@ void synthetic() {
         "[coin_small]\r\nname=DATA\\Test\\Strip.tga \r\nframes=2\ntime=30\nsprx=-1\nspry=0\n"
         "bbx=-1\nbby=-1\nbbxs=2\nbbys=2\nscore=17\n[other]\nignored\n"
         "[coin_big]\nname=DATA\\Test\\Other.tga\nframes=1\ntime=40\nsprx=-1\nspry=0\n"
-        "bbx=-1\nbby=-1\nbbxs=2\nbbys=2\nscore=50\n";
+        "bbx=-1\nbby=-1\nbbxs=2\nbbys=2\nscore=50\n"
+        "[lucky_star]\nname=DATA\\Test\\Star.tga\nframes=1\ntime=100\nsprx=0\nspry=0\n"
+        "bbx=0\nbby=0\nbbxs=2\nbbys=2\nscore=0\n";
     const Bytes config(ini.begin(), ini.end());
     Map m{};
     m.definitions.push_back({0,0,1103});
@@ -39,9 +41,10 @@ void synthetic() {
     data.resize(start+30);
     data.insert(data.end(), {'c','o','i','n','s',0, 4,0, 3,0, 4,0, 2,0, 1,0});
     m.layers.push_back({start,data.size(),0});
-    auto coins = read_coins(data,m,config);
+    auto level = read_collectibles(data,m,config);
+    const auto& coins=level.items;
     check(coins.size()==3 && coins[0].instance==2 && coins[1].instance==3 && coins[2].instance==0, "layer order or subtype");
-    check(coin_sprite_keys(coins)==std::vector<std::string>{"test/strip","test/other"}, "unique INI art keys");
+    check(coins[0].sprite=="test/strip" && coins[1].sprite=="test/other" && level.total_coins==3, "coin art or total");
     check(coins[0].x==2 && coins[0].y==1 && coins[0].score==17, "anchor or INI value");
 
     int small_loads=0, big_loads=0;
@@ -55,25 +58,44 @@ void synthetic() {
         return big;
     };
     Image out(1,1);
-    draw_coins(out,{2,1,1,1},coins,strip,1);
+    draw_collectibles(out,{2,1,1,1},level,strip,1);
     check(small_loads==1 && big_loads==1 && out.pixels[0].r==7, "borrow each distinct strip once");
-    draw_coins(out,{2,1,1,1},coins,strip,3);
+    draw_collectibles(out,{2,1,1,1},level,strip,3);
     check(out.pixels[0].r==19 && out.pixels[0].a==255, "fixed-point phase or frame crop");
-    draw_coins(out,{2,1,1,1},coins,strip,4);
+    draw_collectibles(out,{2,1,1,1},level,strip,4);
     check(out.pixels[0].r==7, "animation did not wrap");
-    check(collect_coins(coins,{-8,0,9,1}).count==0, "touching boundary counted as overlap");
-    check(collect_coins(coins,{2,0,0,1}).count==0, "empty body collected a coin");
-    auto hit=collect_coins(coins,{0,0,2,1});
-    check(hit.count==3 && hit.score==84 && collect_coins(coins,{0,0,2,1}).score==0, "award exactly once");
+    level.collect({-8,0,9,1});
+    level.collect({2,0,0,1});
+    check(level.coins==0, "empty or touching body collected a coin");
+    level.collect({0,0,2,1});
+    level.collect({0,0,2,1});
+    check(level.coins==3 && level.score==84 && !level.stars, "award exactly once");
     Image after(1,1);
-    draw_coins(after,{2,1,1,1},coins,strip);
+    draw_collectibles(after,{2,1,1,1},level,strip);
     check(small_loads==3 && big_loads==3 && after.pixels[0].a==0, "collected art was drawn");
+
+    // Replace the ignored armor with a star. The final two fields are subtype 75 and slot 157.
+    auto starData=data;
+    auto star=[&](unsigned instance,unsigned slot) {
+        auto end=m.instances.at(instance).end;
+        starData[end-6]=18; starData[end-2]=std::uint8_t(slot);
+    };
+    star(1,2);
+    auto withStar=read_collectibles(starData,m,config);
+    check(withStar.total_coins==3 && withStar.star_slots==4 && withStar.stars==0,"wrong initial star inventory");
+    withStar.collect({3,2,1,1});
+    withStar.collect({3,2,1,1});
+    check(withStar.stars==4 && withStar.coins==0 && withStar.score==0,"star should set its own slot, once");
+    star(0,2);
+    rejects([&]{ read_collectibles(starData,m,config); }, "duplicate star slot accepted");
+    star(0,3);
+    rejects([&]{ read_collectibles(starData,m,config); }, "out-of-range level star slot accepted");
 
     auto broken=m;
     --broken.instances[2].end;
-    rejects([&]{ read_coins(data,broken,config); }, "truncated property accepted");
+    rejects([&]{ read_collectibles(data,broken,config); }, "truncated property accepted");
     data[data.size()-2]=3;
-    rejects([&]{ read_coins(data,m,config); }, "repeated layer member accepted");
+    rejects([&]{ read_collectibles(data,m,config); }, "repeated layer member accepted");
 }
 
 Bytes read(const std::filesystem::path& path) {
@@ -85,11 +107,17 @@ Bytes read(const std::filesystem::path& path) {
 void installed(const std::filesystem::path& data) {
     auto bytes=read(data/"maps"/"map1-1.map");
     auto m=read_map(bytes);
-    auto coins=read_coins(bytes,m,read(data/"objects"/"bonus"/"bonus.ini"));
+    auto level=read_collectibles(bytes,m,read(data/"objects"/"bonus"/"bonus.ini"));
+    const auto& coins=level.items;
     std::vector<std::string> keys{"objects/bonus/coin_small","objects/bonus/coin_big"};
-    check(coin_sprite_keys(coins)==keys && coins.size()==177, "level-one coin inventory");
+    check(coins.size()==180 && level.total_coins==177 && level.star_slots==7 && !level.stars, "level-one collectible inventory");
     unsigned small=0,big=0;
     for (const auto& c: coins) {
+        if (c.star_bit) {
+            check(c.sprite=="objects/bonus/superstar" && c.score==0 && c.body.w==88 && c.body.h==88,
+                  "level star must use the lucky_star descriptor, not a score bonus");
+            continue;
+        }
         bool s=c.sprite==keys[0];
         (s ? small : big)++;
         check(c.frames==10 && c.duration_ticks==100 && c.score==(s?10u:50u) && c.offset_x==(s?-32:-44) && c.offset_x==c.offset_y &&
@@ -98,7 +126,7 @@ void installed(const std::filesystem::path& data) {
     }
     check(small==148 && big==29, "level-one subtype counts");
     auto at=[&](unsigned index,int x,int y,const std::string& key) {
-        return std::any_of(coins.begin(),coins.end(),[&](const Coin& c) {
+        return std::any_of(coins.begin(),coins.end(),[&](const Collectible& c) {
             return c.instance==index && c.x==x && c.y==y && c.sprite==key;
         });
     };
@@ -108,16 +136,23 @@ void installed(const std::filesystem::path& data) {
     Image out(1,1), numbered(1,10);
     for (unsigned i=0;i<10;++i) numbered.pixels[i]={std::uint8_t(i),0,0,255};
     auto frame_at=[&](unsigned tick) {
-        draw_coins(out,sample,coins,[&](const std::string&) -> const Image& { return numbered; },tick);
+        draw_collectibles(out,sample,level,[&](const std::string&) -> const Image& { return numbered; },tick);
         return out.pixels[0].r;
     };
     check(frame_at(10)==0 && frame_at(11)==1 && frame_at(100)==9 && frame_at(101)==0,
           "shipped coin clock differs from the Windows fixed-point boundaries");
-    auto a=collect_coins(coins,{-5253,-192,1,1}), b=collect_coins(coins,{-4972,-92,1,1});
-    check(a.count==1 && a.score==10 && b.count==1 && b.score==50, "level-one independent pickups");
-    auto rest=collect_coins(coins,{-20000,-20000,40000,40000});
-    check(rest.count==175 && rest.score==2870, "remaining placed bonuses");
-    std::cout<<"map1-1: 148 small + 29 big = 2930 points\n";
+    level.collect({-5253,-192,1,1});
+    check(level.coins==1 && level.score==10, "small coin tally");
+    level.collect({-4972,-92,1,1});
+    check(level.coins==2 && level.score==60, "big coin must count once, not fifty times");
+    level.collect({-543,-613,1,1});
+    level.collect({-543,-613,1,1});
+    check(level.stars==2 && level.score==60 && level.coins==2, "slot 1 star affected coin or score counter");
+    level.collect({4102,-612,1,1});
+    check(level.stars==6, "out-of-order stars must fill their own slots");
+    level.collect({-20000,-20000,40000,40000});
+    check(level.coins==177 && level.score==2930 && level.stars==7, "remaining placed collectibles");
+    std::cout<<"map1-1: 177 coins, 2930 points, 3 independent level stars\n";
 }
 }
 

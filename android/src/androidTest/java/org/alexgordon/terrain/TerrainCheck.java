@@ -57,8 +57,9 @@ public final class TerrainCheck extends Instrumentation {
                 try { bmp.getPixels(pixels,0,128,0,0,128,48); } finally { bmp.recycle(); }
                 PairReference.checkAlpha(pixels);
             }
-            try (NativeLevel level = new GameFolder(ctx.getContentResolver(),Uri.parse(tree)).load(true)) {
-                PairReference.checkPlay(level);
+            GameFolder playFolder=new GameFolder(ctx.getContentResolver(),Uri.parse(tree));
+            try (NativeLevel level = playFolder.load(true)) {
+                PairReference.checkPlay(level,playFolder.loadHud());
             }
             Activity activity = startActivitySync(new Intent(ctx,TerrainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
             launched = activity;
@@ -82,7 +83,7 @@ public final class TerrainCheck extends Instrumentation {
                 return null;
             });
             code = Activity.RESULT_OK;
-            result.putString("result","PASS: viewer, run/jump, one-shot coins, Lucky sleep/wake pixels, checkpoint activation and respawn");
+            result.putString("result","PASS: viewer, coin and star HUD, run/jump to a level star, checkpoints and respawn");
         } catch (Exception | AssertionError e) {
             result.putString("result","FAIL: "+android.util.Log.getStackTraceString(e));
         } finally {

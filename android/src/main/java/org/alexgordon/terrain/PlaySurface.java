@@ -13,25 +13,24 @@ import java.util.function.Consumer;
 
 /** Fixed-step gameplay runs on the same worker that owns the level. */
 final class PlaySurface extends View {
-    interface Hud { void update(int score, int checkpoint); }
     private final NativeLevel level;
-    private final int[] world;
+    private final PlayHud hud;
     private final Executor worker;
     private final Consumer<String> errors;
-    private final Hud hud;
+    private final Consumer<NativeLevel.Progress> reportProgress;
     private final Paint paint = new Paint();
     private final Rect screen = new Rect();
     private final Runnable pump = this::pump;
     private boolean running, busy, closed, left, right, jump, respawn;
     private long clock;
-    private int score = -1, checkpoint = -1;
+    private NativeLevel.Progress progress;
     private Bitmap frame;
 
-    PlaySurface(Context context, NativeLevel level, int[] world, Executor worker,
-                Consumer<String> errors, Hud hud) {
+    PlaySurface(Context context, NativeLevel level, PlayHud hud, Executor worker,
+                Consumer<String> errors, Consumer<NativeLevel.Progress> reportProgress) {
         super(context);
-        this.level=level; this.world=world; this.worker=worker;
-        this.errors=errors; this.hud=hud;
+        this.level=level; this.worker=worker;
+        this.errors=errors; this.hud=hud; this.reportProgress=reportProgress;
         paint.setFilterBitmap(false);
         setContentDescription("Playable level 1");
     }
@@ -58,11 +57,6 @@ final class PlaySurface extends View {
     }
     void close() { closed=true; pauseGame(); }
 
-    private static int camera(float center,int low,int span,int visible) {
-        if (span<=visible) return low+(span-visible)/2;
-        return Math.max(low,Math.min(low+span-visible,Math.round(center-visible*.5f)));
-    }
-
     private void pump() {
         if (!running || busy) return;
         if (getWidth()==0 || getHeight()==0) { postOnAnimation(pump); return; }
@@ -83,20 +77,22 @@ final class PlaySurface extends View {
         worker.execute(() -> {
             try {
                 if (retry) level.respawn();
-                int points=level.advance(retry ? 0 : ticks,direction,!retry && pressed);
-                int flag=level.checkpointNumber();
-                float[] player=level.playerAnchor();
-                int x=camera(player[0],world[0],world[2],w);
-                int y=camera(player[1]-55,world[1],world[3],h);
-                int[] pixels=level.render(x,y,w,h);
+                level.advance(retry ? 0 : ticks,direction,!retry && pressed);
+                NativeLevel.Progress nextProgress=level.progress();
+                int[] origin=level.cameraView(w,h);
+                int[] pixels=level.render(origin[0],origin[1],w,h);
                 Bitmap next=Bitmap.createBitmap(pixels,w,h,Bitmap.Config.ARGB_8888);
                 post(() -> {
                     busy=false;
                     if (closed) return;
                     frame=next;
                     invalidate();
-                    if (score!=points || checkpoint!=flag) {
-                        score=points; checkpoint=flag; hud.update(points,flag);
+                    if (progress==null || progress.score!=nextProgress.score || progress.coins!=nextProgress.coins ||
+                            progress.starMask!=nextProgress.starMask || progress.checkpoint!=nextProgress.checkpoint) {
+                        progress=nextProgress;
+                        reportProgress.accept(progress);
+                        setContentDescription("Playable level 1. Money "+progress.score+". Coins "+progress.coins+
+                                " of "+progress.totalCoins+". Stars "+progress.starCount()+" of "+Integer.bitCount(progress.starSlots));
                     }
                     if (running) postOnAnimation(pump);
                 });
@@ -114,6 +110,7 @@ final class PlaySurface extends View {
         if (frame!=null) {
             screen.set(0,0,getWidth(),getHeight());
             canvas.drawBitmap(frame,null,screen,paint);
+            if (progress!=null) hud.draw(canvas,getWidth(),progress);
         }
     }
 }

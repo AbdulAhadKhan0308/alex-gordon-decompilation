@@ -1,0 +1,30 @@
+#pragma once
+
+#include "terrain.hpp"
+
+namespace ag {
+struct Collectible {
+    unsigned instance;          // Zero-based MAP instance, in coins-layer order.
+    float x, y;                 // World anchor.
+    std::string sprite;
+    int frames, offset_x, offset_y, duration_ticks;
+    Rect body;                  // Contact box relative to the anchor, from bonus.ini.
+    unsigned score;
+    unsigned star_bit{};        // Zero for coins, or 1 << slot (MAP property 157).
+    bool collected{};
+};
+
+struct LevelCollectibles {
+    std::vector<Collectible> items;
+    unsigned total_coins{}, star_slots{};
+    unsigned coins{}, stars{}, score{};
+    void collect(Rect player_world_box);
+};
+
+LevelCollectibles read_collectibles(const Bytes& bytes, const Map& map, const Bytes& bonus_ini);
+// Return a const Image& owned by the caller and stable until drawing finishes.
+using CollectibleSpriteLookup = std::function<std::reference_wrapper<const Image>(const std::string&)>;
+// Port choice: one level clock (10 ms/tick), not an offscreen object scheduler.
+void draw_collectibles(Image& target, Rect view, const LevelCollectibles& level,
+                       const CollectibleSpriteLookup& lookup, std::uint64_t elapsed_ticks = 0);
+}

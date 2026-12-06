@@ -106,8 +106,9 @@ public class ViewerTest {
             assertTrue("recenter restores displayed pixels",before.sameAs(frame(v)));
             v.stop();
         }
-        try (NativeLevel playable = new GameFolder(ctx.getContentResolver(),tree).load(true)) {
-            PairReference.checkPlay(playable);
+        GameFolder playFolder=new GameFolder(ctx.getContentResolver(),tree);
+        try (NativeLevel playable = playFolder.load(true)) {
+            PairReference.checkPlay(playable,playFolder.loadHud());
         }
         Uri wrong = DocumentsContract.buildTreeDocumentUri(AUTH,"id:design1");
         IOException missing = assertThrows(IOException.class,() -> new GameFolder(ctx.getContentResolver(),wrong).load());

@@ -122,7 +122,9 @@ public final class TerrainActivity extends Activity {
         status.setText(play ? "Loading level 1 gameplay assets..." : "Reading level 1 and its textures...");
         worker.execute(() -> {
             try {
-                NativeLevel opened = new GameFolder(getContentResolver(), uri).load(play);
+                GameFolder source = new GameFolder(getContentResolver(),uri);
+                PlayHud hud=play ? source.loadHud() : null;
+                NativeLevel opened = source.load(play);
                 int[] bounds;
                 float[] player;
                 try { bounds = opened.bounds(); player = opened.playerAnchor(); }
@@ -153,13 +155,13 @@ public final class TerrainActivity extends Activity {
                     controls.setVisibility(play ? View.VISIBLE : View.GONE);
                     alex.setText(play ? "Respawn" : "Alex");
                     if (play) {
-                        game = new PlaySurface(this,opened,bounds,worker,status::setText,
-                                (points,checkpoint) -> status.setText("Level 1  |  Score: "+points+
-                                        (checkpoint==0 ? "" : "  |  Checkpoint "+checkpoint)));
+                        game = new PlaySurface(this,opened,hud,worker,status::setText,
+                                p -> status.setText("Level 1  |  Coins: "+p.coins+"/"+p.totalCoins+
+                                        (p.checkpoint==0 ? "" : "  |  Checkpoint "+p.checkpoint)));
                         display.addView(game);
                         alex.setEnabled(true);
                         alex.setOnClickListener(v -> game.requestRespawn());
-                        status.setText("Level 1  |  Score: 0");
+                        status.setText("Level 1");
                         if (resumed) game.resumeGame();
                         return;
                     }

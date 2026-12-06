@@ -1,5 +1,7 @@
 package org.alexgordon.terrain;
 
+import android.graphics.Bitmap;
+import android.graphics.Canvas;
 import java.security.MessageDigest;
 import java.util.Arrays;
 import java.util.Locale;
@@ -49,9 +51,28 @@ final class PairReference {
         return pair;
     }
 
-    static void checkPlay(NativeLevel level) throws Exception {
+    static void checkPlay(NativeLevel level, PlayHud hud) throws Exception {
         require(Arrays.equals(level.playerAnchor(),new float[]{-5831,-33}),"Unexpected play spawn");
-        require(level.checkpointNumber()==0,"A fresh session already has an active checkpoint");
+        require(Arrays.equals(level.cameraView(412,540),new int[]{-5831-206,-98-270}),
+                "Camera must start on the body centre: "+Arrays.toString(level.cameraView(412,540)));
+        NativeLevel.Progress initial=level.progress();
+        require(initial.checkpoint==0 && initial.score==0 && initial.coins==0 && initial.totalCoins==177 &&
+                initial.starCount()==0 && initial.starSlots==7,"Wrong fresh level-one HUD inventory");
+        int[] initialHud=hudPixels(hud,initial);
+        checkHudColor(initialHud[17*800+24],221,200,152,"Money bag");
+        checkHudColor(initialHud[21*800+384],218,118,33,"Star plate");
+        checkHudColor(initialHud[12*800+108],239,212,88,"Sixth money digit at zero");
+        checkHudColor(initialHud[12*800+427],239,212,88,"Right-aligned zero stars");
+        require((initialHud[30*800+45]>>>24)==128,"Money plate lost its half-transparent mask");
+        require(initialHud[20*800+250]==0,"HUD should leave the world visible between the plates");
+        int[] scene=level.render(-5831-206,-88-270,412,540);
+        int covered=0, blue=0;
+        for (int px : scene) {
+            if ((px>>>24)>=250) covered++;
+            if ((px&255)>((px>>>16)&255)+60) blue++;
+        }
+        require(covered==scene.length && blue>scene.length/20,
+                "Play view at spawn lacks the sky and sea backdrop: "+covered+" covered, "+blue+" blue");
         checkLuckyPixel(level,252,222,160); // First frame of the sleeping sheet.
         level.advance(6,1,true);
         level.respawn();
@@ -65,18 +86,22 @@ final class PairReference {
         for (int i=0;i<3;i++) level.advance(12,1,false);
         require(level.playerAnchor()[1]<-210,"Jump did not lift Alex above the first platform");
         require(level.advance(12,1,false)==0,"Coin awarded before contact");
-        require(level.advance(12,1,false)==10,"First small coin not collected");
+        require(level.advance(12,1,false)==10 && level.progress().coins==1,"First small coin not counted");
+        int[] firstCoinHud=hudPixels(hud,level.progress());
+        checkHudColor(firstCoinHud[12*800+108],87,47,7,"Ten points, not one coin, in the money display");
+        checkHudColor(firstCoinHud[15*800+121],87,47,7,"Final zero in 0000010");
         require(level.advance(12,1,false)==10,"First coin awarded twice");
         int score=level.advance(12,1,false);
-        require(level.playerAnchor()[1]==-150 && score==20,"Platform landing/second coin failed: "+score);
+        require(level.playerAnchor()[1]==-150 && score==20 && level.progress().coins==2,"Platform landing/second coin failed: "+score);
         int probe=32*64+16;
-        require((before[probe]>>>24)==255 && level.render(-5285,-224,64,64)[probe]==0,
-                "Expected visible coin to reveal transparent terrain after pickup");
+        int[] after=level.render(-5285,-224,64,64);
+        require((before[probe]>>>24)==255 && after[probe]!=before[probe] && (after[probe]>>>24)>=250,
+                "Expected the collected coin to reveal the scenery behind it");
         for (int i=0;i<5;i++) require(level.advance(12,0,false)==20,"Coin awarded more than once");
 
         level.respawn();
-        require(level.advance(0,0,false)==20,"Retry rolled back score");
-        require(level.render(-5285,-224,64,64)[probe]==0,"Retry resurrected a collected coin");
+        require(level.advance(0,0,false)==20 && level.progress().coins==2,"Retry rolled back coins or score");
+        require(level.render(-5285,-224,64,64)[probe]==after[probe],"Retry resurrected a collected coin");
         for (int i=0;i<3;i++) level.advance(12,0,false);
         // Take the upper route from the start. No position overrides: the ordinary jump
         // input must carry Alex through Lucky's trigger while he is still in the air.
@@ -90,15 +115,44 @@ final class PairReference {
             level.advance(1,1,true);
             ++tick;
         }
-        while (level.checkpointNumber()==0 && tick<1340) { level.advance(1,1,false); ++tick; }
-        require(level.checkpointNumber()==1 && level.playerAnchor()[1]<-513,"Airborne contact did not wake Lucky 1");
+        while (level.progress().checkpoint==0 && tick<1340) { level.advance(1,1,false); ++tick; }
+        require(level.progress().checkpoint==1 && level.playerAnchor()[1]<-513,"Airborne contact did not wake Lucky 1");
         int points=level.advance(11,0,false);
         checkLuckyPixel(level,13,0,0); // Third frame of wake_up; hero is still left of this pixel.
         level.respawn();
         require(Arrays.equals(level.playerAnchor(),new float[]{-1960,-560}),"Retry did not restore Lucky's MAP anchor");
-        require(level.advance(0,0,false)==points && level.checkpointNumber()==1,"Checkpoint or score lost on retry");
+        require(level.advance(0,0,false)==points && level.progress().checkpoint==1,"Checkpoint or score lost on retry");
         for (int i=0;i<3;i++) level.advance(12,0,false);
         checkLanding(level,-1960,-513);
+
+        // Jump from the lip of the checkpoint platform to the shelf carrying star slot 1.
+        for (int n=166;n>0;n-=12) level.advance(Math.min(n,12),1,false);
+        level.advance(1,1,true);
+        for (int i=0;i<33 && level.progress().starMask==0;i++) level.advance(12,1,false);
+        NativeLevel.Progress star=level.progress();
+        require(star.starMask==2 && star.starCount()==1 && star.starSlots==7,
+                "The leftmost pickup must record slot 1 but display one star: "+Arrays.toString(level.playerAnchor()));
+        int[] oneStarHud=hudPixels(hud,star);
+        checkHudColor(oneStarHud[12*800+427],87,47,7,"Right-aligned one star, not its slot bitmask");
+        level.respawn();
+        NativeLevel.Progress retry=level.progress();
+        require(retry.starMask==star.starMask && retry.coins==star.coins && retry.score==star.score,
+                "Respawn reset the level collection");
+    }
+
+    private static int[] hudPixels(PlayHud hud,NativeLevel.Progress progress) {
+        Bitmap bmp=Bitmap.createBitmap(800,48,Bitmap.Config.ARGB_8888);
+        try {
+            hud.draw(new Canvas(bmp),bmp.getWidth(),progress);
+            int[] pixels=new int[800*48];
+            bmp.getPixels(pixels,0,800,0,0,800,48);
+            return pixels;
+        } finally { bmp.recycle(); }
+    }
+
+    private static void checkHudColor(int px,int r,int g,int b,String feature) {
+        require((px>>>24)==255 && Math.abs(((px>>>16)&255)-r)<=4 && Math.abs(((px>>>8)&255)-g)<=4 &&
+                Math.abs((px&255)-b)<=4,feature+" HUD art or anchor differs: "+Integer.toHexString(px));
     }
 
     private static void checkLuckyPixel(NativeLevel level,int r,int g,int b) throws Exception {
