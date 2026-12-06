@@ -115,6 +115,14 @@ core applies the corresponding grayscale TGA mask. The viewer renders
 bounded viewports on a worker, leaving a margin to make dragging responsive.
 It does not allocate a full 12,864-pixel-wide mobile texture.
 
+Play draws each frame in software in the shared C++ core, so CMake compiles it with
+`-O2` even in the debug APK (Android's debug default has no optimization and ran at
+about 25 fps). Fused multiply-add is turned off so phones draw the same pixels as
+the x86 tests. Play reuses two frame buffers and bitmaps instead of allocating each
+frame. On the `AlexTerrain_API35` emulator, holding Right went from about 25 fps
+(56% janky frames) to 60 fps (0.8% janky). An 800 x 600 frame takes about 9 ms on
+this PC's CPU, and a phone-sized one about 4 ms.
+
 **Device verification:** choose the original data folder once and wait for
 the terrain to appear, then run:
 
@@ -269,6 +277,15 @@ contact commit `0x414540`
   not a constant guessed launch velocity. WRF solids stop movement; one-way platforms
   can be crossed from below. The mobile touch layout, sampled pickup
   overlap and swept-box solver are port implementations, not recovered source.
+- Slopes: the original narrow phase (`0x4389c0`, replayed in the same emulator harness)
+  reports a solid line the box already overlaps with `t = -depth` along the line's
+  outward normal, at any depth, and the response (`0x4399f0`) moves the hero back out.
+  The port does the same before sweeping, treats overlaps under 0.002 px as touching,
+  and ignores hits approaching slower than 0.0001 px/tick. An earlier time-based
+  tolerance let float rounding drop Alex through level 1's 37-degree slopes or freeze
+  him on them. The response routine (`0x4394a0`) is
+  `v' = (1-friction)*tangent - bounce*normal`; the hero constructor (`0x4114f0`) sets both
+  to zero, so Alex slides down a slope when standing still, as in the original.
 - [The Windows comparison](tests/check_player.py) replays the original movement,
   narrow-phase contact, response and integration blocks for **140 ticks** on the
   starting floor. It compares horizontal/vertical position and velocity, reversal,
@@ -336,7 +353,8 @@ contact commit `0x414540`
   property 46 is not read at runtime. Rotated sprites turn **counter-clockwise**
   about their anchor for positive angles (`0x40782c`); the -45 degree arrow
   beside the first Lucky points down-right, as in the footage. Consecutive layers with the same factors are cached as
-  one image, so a phone frame only composites about 13 cached layers.
+  one image; when the camera moves, the cache is shifted and only the newly exposed strip is drawn, and each
+  cached row records its drawn span so compositing skips empty pixels.
   `terrain scene DATA_DIR MAP_FILE OUT.png center_x center_y [width height]`
   writes the same composite on Windows.
 - [Camera](terrain-core/camera.cpp) follows the hero's body centre, `(x, y-65)`.
@@ -369,7 +387,9 @@ contact commit `0x414540`
   Alex plays `[die]`, loses a life and restarts at the last Lucky with four hearts
   (the 0.5 s pause before the restart is a port choice); losing the third life
   shows **GAME OVER!**. Whether stomped turtles return after a lost life is unknown;
-  the port leaves them stunned.
+  the port leaves them stunned. The original also sets the hero's bounce to 1.0 when
+  he is hit (`0x41d858`), so a knockback rebounds off walls; where that is reset has
+  not been traced, and the port keeps the bounce at zero.
 - [Level exit](terrain-core/exit.cpp) (`cEntrance` 1105 and `cEntranceFlag` 1106,
   `entrance.ini`): until it is reached, the door's pupils lean up to 8 px toward
   Alex's head under the eyelid plate (`0x4613f0`). Contact locks input; the flag

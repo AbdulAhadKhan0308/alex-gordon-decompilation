@@ -51,6 +51,8 @@ struct ScenerySegment {
     bool cache{};
     Rect cached{};
     std::optional<Image> image;
+    // Per cached row, the first and one-past-last non-transparent column, so compositing skips empty pixels.
+    std::vector<std::pair<int,int>> spans;
 };
 struct SceneryGroup {
     float scroll_x, scroll_y;

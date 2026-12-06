@@ -1,4 +1,6 @@
 #include "player.hpp"
+#include <algorithm>
+#include <cmath>
 #include <iostream>
 #include <stdexcept>
 
@@ -69,10 +71,40 @@ int main() {
           runner.action==Action::stand && !runner.grounded);
     for (int i=0;i<12;i++) step_player(runner,arena,0,false);
     check(runner.grounded && runner.position.x==8 && runner.position.y==-100);
+
+    // Level 1's first slope (WRF 11-13): flat, 37 degrees down to the right, flat. Near x=-4400 float
+    // rounding exceeded the old time-based contact tolerance, so Alex froze or dropped through the slope.
+    std::vector<Segment> hill{{-4928,-273,-4544,-273,384,3},{-4544,-273,-4288,-81,320,3},{-4288,-81,-3712,-81,576,3}};
+    auto ground=[](double x) { return x<-4544 ? -273. : x>-4288 ? -81. : -273+(x+4544)*0.75; };
+    PlatformPlayer alex{};
+    alex.body={-20,-130,40,130};
+    for (auto& a : alex.animations) a={"test",3,0,0,9};
+    // The box bottom rests on the highest ground beneath it: the uphill corner on a slope.
+    auto clear=[&](const PlatformPlayer& p) {
+        return p.position.y<=std::min(ground(p.position.x-20),ground(p.position.x+20))+0.01;
+    };
+    respawn_player(alex,{-4600,-273});
+    float mark=alex.position.x;
+    for (int i=1;i<=150;i++) {
+        step_player(alex,hill,1,false);
+        check(clear(alex));
+        if (i%10==0) { check(alex.position.x>mark+20); mark=alex.position.x; }
+    }
+    check(alex.position.x>-4200 && std::abs(alex.position.y+81)<0.01 && alex.grounded);
+    for (int i=0;i<200;i++) { step_player(alex,hill,-1,false); check(clear(alex)); }
+    check(alex.position.x<-4600 && std::abs(alex.position.y+273)<0.01);
+    // Standing still, Alex slides down (the hero's friction is zero, 0x4114f0) and stops on the flat.
+    respawn_player(alex,{-4400,float(ground(-4420)-1)});
+    for (int i=0;i<300;i++) { step_player(alex,hill,0,false); check(clear(alex)); }
+    check(alex.position.x>-4300 && std::abs(alex.position.y+81)<0.01 && std::abs(alex.velocity.x)<0.01);
+    // A box 5 px inside the slope is pushed back out along its normal, as Game.exe's response does.
+    respawn_player(alex,{-4400,float(ground(-4420)+5)});
+    step_player(alex,hill,0,false);
+    check(clear(alex) && alex.grounded);
     Image sequence(2,4), mirrored(2,2);
     sequence.pixels[4]={17,0,0,255};
     sequence.pixels[5]={91,0,0,255};
     draw_player_frame(mirrored,{8,9,2,2},{10,11},sequence,2,1,-2,-2,true);
     check(mirrored.pixels[0].r==91 && mirrored.pixels[1].r==17);
-    std::cout<<"Map, terrain, player placement, facing, walls and one-way landings passed\n";
+    std::cout<<"Map, terrain, player placement, facing, walls, slopes and one-way landings passed\n";
 }

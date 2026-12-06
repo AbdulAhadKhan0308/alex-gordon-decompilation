@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 #include <stdexcept>
 
 namespace ag {
@@ -13,6 +14,96 @@ bool worth_caching(const std::vector<Tile>& tiles) {
     if (tiles.size()>=8) return true;
     for (const auto& t : tiles) if (double(t.width)*t.height>=256.0*256.0) return true;
     return false;
+}
+
+// A cache covers the view plus this margin, and follows the camera once it drifts `recenter` pixels.
+constexpr int cache_margin=64, recenter=24;
+
+// First and one-past-last opaque-enough column of a row (both 0 when the row is empty).
+std::pair<int,int> row_span(const Pixel* row, int from, int to) {
+    int a=from;
+    while (a<to && !row[a].a) ++a;
+    if (a==to) return {0,0};
+    int b=to;
+    while (!row[b-1].a) --b;
+    return {a,b};
+}
+std::pair<int,int> join(std::pair<int,int> p, std::pair<int,int> q) {
+    if (p.first==p.second) return q;
+    if (q.first==q.second) return p;
+    return {std::min(p.first,q.first),std::max(p.second,q.second)};
+}
+
+// Moves the cached picture so that pixel (x,y) shows what was at (x+dx, y+dy); vacated pixels are stale.
+void shift_image(Image& img, int dx, int dy) {
+    const int w=img.w, h=img.h, cols=w-std::abs(dx), to=dx<0 ? -dx : 0, from=dx>0 ? dx : 0;
+    auto move=[&](int y) {
+        std::memmove(img.pixels.data()+std::size_t(y)*w+to,img.pixels.data()+std::size_t(y+dy)*w+from,
+                     std::size_t(cols)*sizeof(Pixel));
+    };
+    if (dy>=0) for (int y=0; y<h-dy; ++y) move(y);
+    else for (int y=h-1; y>=-dy; --y) move(y);
+}
+
+// Re-targets a cached segment to `want`. When the old picture overlaps, it is shifted and only the newly
+// exposed strips are drawn: pixels depend only on their world position, so strips match a full render, and
+// the camera no longer stalls on a whole-layer redraw every 64 px.
+void refresh(ScenerySegment& s, Rect want, const LoadSprite& load) {
+    const Rect old=s.cached;
+    const int dx=want.x-old.x, dy=want.y-old.y;
+    if (!s.image || old.w!=want.w || old.h!=want.h || std::abs(dx)>=want.w || std::abs(dy)>=want.h) {
+        s.image=render(s.tiles,want,load);
+        s.cached=want;
+        s.spans.resize(std::size_t(want.h));
+        for (int y=0; y<want.h; ++y) s.spans[y]=row_span(s.image->pixels.data()+std::size_t(y)*want.w,0,want.w);
+        return;
+    }
+    Image& img=*s.image;
+    shift_image(img,dx,dy);
+    std::vector<std::pair<int,int>> spans(std::size_t(want.h),{0,0});
+    // Rows that were kept keep their span, moved and clipped to the kept columns (a span may over-cover).
+    const int keep0=dx<0 ? -dx : 0, keep1=dx>0 ? want.w-dx : want.w;
+    for (int y=0; y<want.h; ++y) {
+        int src=y+dy;
+        if (src<0 || src>=want.h) continue;
+        auto [a,b]=s.spans[src];
+        a=std::max(a-dx,keep0);
+        b=std::min(b-dx,keep1);
+        if (a<b) spans[y]={a,b};
+    }
+    auto paint=[&](Rect band) {
+        if (band.w<=0 || band.h<=0) return;
+        Image part=render(s.tiles,band,load);
+        const int x0=band.x-want.x, y0=band.y-want.y;
+        for (int y=0; y<band.h; ++y) {
+            const Pixel* src=part.pixels.data()+std::size_t(y)*band.w;
+            std::copy_n(src,band.w,img.pixels.data()+std::size_t(y0+y)*want.w+x0);
+            auto found=row_span(src,0,band.w);
+            if (found.first!=found.second) found={found.first+x0,found.second+x0};
+            spans[y0+y]=join(spans[y0+y],found);
+        }
+    };
+    if (dx>0) paint({want.x+want.w-dx,want.y,dx,want.h});
+    else if (dx<0) paint({want.x,want.y,-dx,want.h});
+    // Rows entering at the top or bottom: only the columns the strip above has not drawn.
+    const int c0=dx<0 ? -dx : 0, c1=dx>0 ? want.w-dx : want.w;
+    if (dy>0) paint({want.x+c0,want.y+want.h-dy,c1-c0,dy});
+    else if (dy<0) paint({want.x+c0,want.y,c1-c0,-dy});
+    s.cached=want;
+    s.spans=std::move(spans);
+}
+
+// Composites the view-sized window at (sx,sy) of a cached segment, visiting only each row's drawn span.
+void composite_spans(Image& target, const ScenerySegment& s, int sx, int sy) {
+    const Image& src=*s.image;
+    if (sx<0 || sy<0 || sx+target.w>src.w || sy+target.h>src.h) throw std::runtime_error("cached layer misses the view");
+    for (int y=0; y<target.h; ++y) {
+        auto [a,b]=s.spans[std::size_t(sy+y)];
+        int x0=std::max(a-sx,0), x1=std::min(b-sx,target.w);
+        const Pixel* from=src.pixels.data()+std::size_t(sy+y)*src.w+sx;
+        Pixel* to=target.pixels.data()+std::size_t(y)*target.w;
+        for (int x=x0; x<x1; ++x) blend_over(to[x],from[x]);
+    }
 }
 
 Shift sway_offset(const SceneryQuad& q) {
@@ -69,6 +160,11 @@ void draw_wave(Image& out, const SceneryQuad& q, const Image& img, double x0, do
     const auto& wave=q.wave;
     if (w<=0 || h<=0) return;
     int xa=std::max(0,int(std::floor(x0))), xb=std::min(out.w,int(std::ceil(x0+w)));
+    if (xb<=xa) return;
+    // Each vertex's offset once per frame rather than once per screen column.
+    const int stride=wave.cols+1;
+    std::vector<double> dy(std::size_t(stride)*(wave.rows+1));
+    for (int j=0;j<=wave.rows;++j) for (int i=0;i<=wave.cols;++i) dy[std::size_t(j)*stride+i]=wave_dy(wave,i,j,q.time);
     std::vector<double> rows(std::size_t(wave.rows)+1);
     for (int x=xa; x<xb; ++x) {
         double fx=(x+0.5-x0)/w;
@@ -77,7 +173,7 @@ void draw_wave(Image& out, const SceneryQuad& q, const Image& img, double x0, do
         int i=std::min(wave.cols-1,int(cell));
         double f=cell-i;
         for (int j=0;j<=wave.rows;++j)
-            rows[j]=y0+h*j/wave.rows+wave_dy(wave,i,j,q.time)*(1-f)+wave_dy(wave,i+1,j,q.time)*f;
+            rows[j]=y0+h*j/wave.rows+dy[std::size_t(j)*stride+i]*(1-f)+dy[std::size_t(j)*stride+i+1]*f;
         double tx=fx*img.w+u_shift;
         int sx=int(std::floor(tx))%img.w;
         if (sx<0) sx+=img.w;
@@ -85,14 +181,26 @@ void draw_wave(Image& out, const SceneryQuad& q, const Image& img, double x0, do
         for (int j=0;j<wave.rows;++j) {
             double ya=rows[j], yb=rows[j+1];
             if (yb<=ya) continue;
+            double inv=1/(yb-ya);
             for (int y=std::max(0,int(std::ceil(ya-0.5))); y<std::min(out.h,int(std::ceil(yb-0.5))); ++y) {
-                double v=(j+(y+0.5-ya)/(yb-ya))/wave.rows;
+                double v=(j+(y+0.5-ya)*inv)/wave.rows;
                 int sy=std::clamp(int(v*img.h),0,img.h-1);
                 if (q.tile.flip_y) sy=img.h-1-sy;
                 blend_over(out.pixels[std::size_t(y)*out.w+x],img.pixels[std::size_t(sy)*img.w+sx]);
             }
         }
     }
+}
+
+// min(255, (2*dst*m + 127)/255) for every dst and modulator m: the caustic blend without divisions.
+const std::uint8_t* modulate_table() {
+    static const std::vector<std::uint8_t> table=[] {
+        std::vector<std::uint8_t> t(256*256);
+        for (unsigned d=0; d<256; ++d) for (unsigned m=0; m<256; ++m)
+            t[d*256+m]=std::uint8_t(std::min(255u,(2u*d*m+127u)/255u));
+        return t;
+    }();
+    return table.data();
 }
 
 // 0x435a20: a texture window circling with radius A, drawn with blend mode 3 (DESTCOLOR/SRCCOLOR = 2*src*dst).
@@ -106,17 +214,28 @@ void draw_caustic(Image& out, const SceneryQuad& q, const Image& img, double x0,
     const auto& tint=t.diffuse[0];
     int xa=std::max(0,int(std::ceil(x0-0.5))), xb=std::min(out.w,int(std::ceil(x0+t.width-0.5)));
     int ya=std::max(0,int(std::ceil(y0-0.5))), yb=std::min(out.h,int(std::ceil(y0+t.height-0.5)));
+    if (xb<=xa || yb<=ya) return;
+    std::vector<int> sxs(std::size_t(xb-xa));
+    for (int x=xa; x<xb; ++x) sxs[x-xa]=int(wrap(std::floor(u0+(x+0.5-x0)*c.scale_u),img.w));
+    // The texel times the tint, src*k/255, per channel.
+    std::uint8_t mr[256], mg[256], mb[256];
+    for (unsigned s=0; s<256; ++s) {
+        mr[s]=std::uint8_t(s*tint.r/255u);
+        mg[s]=std::uint8_t(s*tint.g/255u);
+        mb[s]=std::uint8_t(s*tint.b/255u);
+    }
+    const std::uint8_t* mod=modulate_table();
     for (int y=ya; y<yb; ++y) {
         int sy=int(wrap(std::floor(v0+(y+0.5-y0)*c.scale_v),img.h));
+        const Pixel* texels=img.pixels.data()+std::size_t(sy)*img.w;
+        Pixel* row=out.pixels.data()+std::size_t(y)*out.w;
         for (int x=xa; x<xb; ++x) {
-            auto& d=out.pixels[std::size_t(y)*out.w+x];
+            auto& d=row[x];
             if (!d.a) continue;
-            int sx=int(wrap(std::floor(u0+(x+0.5-x0)*c.scale_u),img.w));
-            const auto& s=img.pixels[std::size_t(sy)*img.w+sx];
-            auto mod=[](std::uint8_t dst, std::uint8_t src, std::uint8_t k) {
-                return std::uint8_t(std::min(255u,(2u*dst*(src*k/255u)+127u)/255u));
-            };
-            d.r=mod(d.r,s.r,tint.r); d.g=mod(d.g,s.g,tint.g); d.b=mod(d.b,s.b,tint.b);
+            const auto& s=texels[sxs[x-xa]];
+            d.r=mod[d.r*256u+mr[s.r]];
+            d.g=mod[d.g*256u+mg[s.g]];
+            d.b=mod[d.b*256u+mb[s.b]];
         }
     }
 }
@@ -213,7 +332,6 @@ void step_scenery(Scenery& scenery, const HeroContact& hero) {
 void draw_scenery(Image& target, Rect camera, std::vector<SceneryGroup>& groups, const LoadSprite& load,
                   const std::function<void(const SceneryGroup&)>& after, const SceneryActor& actor) {
     if (target.w!=camera.w || target.h!=camera.h) throw std::runtime_error("scenery viewport mismatch");
-    constexpr int margin=64;
     for (auto& g : groups) {
         auto v=layer_view(g.scroll_x,g.scroll_y,camera);
         for (auto& s : g.segments) {
@@ -222,13 +340,11 @@ void draw_scenery(Image& target, Rect camera, std::vector<SceneryGroup>& groups,
                 continue;
             }
             if (!s.cache) { draw_tiles(target,v,s.tiles,load); continue; }
-            auto& a=s.cached;
-            if (!s.image || v.x<a.x || v.y<a.y || std::int64_t(v.x)+v.w>std::int64_t(a.x)+a.w ||
-                std::int64_t(v.y)+v.h>std::int64_t(a.y)+a.h) {
-                a={v.x-margin,v.y-margin,v.w+2*margin,v.h+2*margin};
-                s.image=render(s.tiles,a,load);
-            }
-            composite(target,*s.image,v.x-a.x,v.y-a.y);
+            const auto& a=s.cached;
+            if (!s.image || a.w!=v.w+2*cache_margin || a.h!=v.h+2*cache_margin ||
+                std::abs(v.x-cache_margin-a.x)>recenter || std::abs(v.y-cache_margin-a.y)>recenter)
+                refresh(s,{v.x-cache_margin,v.y-cache_margin,v.w+2*cache_margin,v.h+2*cache_margin},load);
+            composite_spans(target,s,v.x-s.cached.x,v.y-s.cached.y);
         }
         if (after) after(g);
     }

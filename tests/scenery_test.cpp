@@ -90,10 +90,39 @@ void synthetic() {
     Image frame(4,4);
     draw_scenery(frame,{0,0,4,4},groups,counted);
     int first=loads;
-    draw_scenery(frame,{30,0,4,4},groups,counted);
-    check(first>0 && loads==first && frame.pixels[0].g==20, "moving inside the cached margin must not re-render");
+    draw_scenery(frame,{20,0,4,4},groups,counted);
+    check(first>0 && loads==first && frame.pixels[0].g==20, "small camera moves must reuse the cached layer");
     draw_scenery(frame,{100,0,4,4},groups,counted);
     check(loads>first, "leaving the cached margin must re-render the group");
+
+    // Past 24 px the cache is shifted and only the exposed strips are drawn; along a camera path that must
+    // match a fresh render pixel for pixel, including tints, repeats, flips and transparent texels.
+    Image texture(16,16);
+    for (int i=0;i<256;++i)
+        texture.pixels[i]={std::uint8_t(i),std::uint8_t(255-i),std::uint8_t(i*7),std::uint8_t(i%3 ? 255-i/2 : 0)};
+    auto textured=[&](const std::string&) -> const Image& { return texture; };
+    auto layer=[&] {
+        std::vector<SceneryGroup> g(1,{1,1,{"tiles"},{}});
+        auto& s=g[0].segments.emplace_back();
+        for (int k=0;k<10;++k) {
+            auto t=quad(-200+k*53.f,-90+k*17.f,61,47);
+            t.repeat=k%2; t.flip_x=k%3==0; t.flip_y=k%4==0;
+            t.diffuse[2]={200,100,255,180}; t.additive[1]={9,0,30,0};
+            s.tiles.push_back(t);
+        }
+        s.cache=true;
+        return g;
+    };
+    auto moving=layer();
+    for (auto [x,y] : {std::pair{0,0},{30,5},{-11,60},{-41,-70},{300,20},{290,25},{-300,-300}}) {
+        Image shifted(120,90), fresh(120,90);
+        draw_scenery(shifted,{x,y,120,90},moving,textured);
+        auto again=layer();
+        draw_scenery(fresh,{x,y,120,90},again,textured);
+        check(std::equal(shifted.pixels.begin(),shifted.pixels.end(),fresh.pixels.begin(),
+                         [](Pixel a, Pixel b) { return a.r==b.r && a.g==b.g && a.b==b.b && a.a==b.a; }),
+              "a shifted cache must match a fresh render");
+    }
 
     // Sway: one full cycle every 2P ms; the spring pushes a bush away from the hero and settles back.
     Scenery world;

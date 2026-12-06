@@ -50,5 +50,12 @@ struct Shift { float x{}, y{}; };
 void draw_shaped(Image& target, Rect viewport, const Tile& tile, const Image& texture, Shift shift, int edge);
 // Alpha-blend the target-sized region of source starting at (source_x, source_y) over target.
 void composite(Image& target, const Image& source, int source_x, int source_y);
-void blend_over(Pixel& dst, Pixel src);
+// Straight-alpha "over" with the original's rounding; inline because every layer composite calls it per pixel.
+inline void blend_over(Pixel& dst, Pixel src) {
+    if (src.a == 0) return;
+    if (dst.a == 0 || src.a == 255) { dst = src; return; }
+    unsigned s = src.a*255u, d = dst.a*(255u-src.a), a = s+d;
+    auto blend = [&](unsigned x, unsigned y) { return std::uint8_t((x*s + y*d + a/2)/a); };
+    dst = {blend(src.r,dst.r),blend(src.g,dst.g),blend(src.b,dst.b),std::uint8_t((a+127)/255)};
+}
 }

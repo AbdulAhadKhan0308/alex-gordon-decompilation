@@ -25,6 +25,10 @@ final class PlaySurface extends View {
     private long clock;
     private NativeLevel.Progress progress;
     private Bitmap frame;
+    // Two reusable frames: the worker fills one buffer while the other bitmap is on screen.
+    private final int[][] buffers = new int[2][];
+    private final Bitmap[] bitmaps = new Bitmap[2];
+    private int slot;
 
     PlaySurface(Context context, NativeLevel level, PlayHud hud, Executor worker,
                 Consumer<String> errors, Consumer<NativeLevel.Progress> reportProgress) {
@@ -81,6 +85,13 @@ final class PlaySurface extends View {
         int direction=(right?1:0)-(left?1:0);
         final boolean retry=respawn, replay=restart;
         respawn=restart=false;
+        final int target=slot;
+        if (buffers[target]==null || bitmaps[target].getWidth()!=w || bitmaps[target].getHeight()!=h) {
+            buffers[target]=new int[w*h];
+            bitmaps[target]=Bitmap.createBitmap(w,h,Bitmap.Config.ARGB_8888);
+        }
+        final int[] pixels=buffers[target];
+        final Bitmap next=bitmaps[target];
         busy=true;
         worker.execute(() -> {
             try {
@@ -89,12 +100,14 @@ final class PlaySurface extends View {
                 level.advance(retry || replay ? 0 : ticks,direction,!retry && !replay && pressed);
                 NativeLevel.Progress nextProgress=level.progress();
                 int[] origin=level.cameraView(w,h);
-                int[] pixels=level.render(origin[0],origin[1],w,h);
-                Bitmap next=Bitmap.createBitmap(pixels,w,h,Bitmap.Config.ARGB_8888);
+                level.renderInto(origin[0],origin[1],w,h,pixels);
                 post(() -> {
                     busy=false;
                     if (closed) return;
+                    // On the UI thread, into the bitmap that is not on screen.
+                    next.setPixels(pixels,0,w,0,0,w,h);
                     frame=next;
+                    slot=target^1;
                     invalidate();
                     boolean changed=progress==null || progress.score!=nextProgress.score || progress.coins!=nextProgress.coins ||
                             progress.starMask!=nextProgress.starMask || progress.checkpoint!=nextProgress.checkpoint ||

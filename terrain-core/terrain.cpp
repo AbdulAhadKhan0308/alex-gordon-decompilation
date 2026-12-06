@@ -137,22 +137,56 @@ Tile read_tile(const Bytes& bytes, Block b, const Definition& d, unsigned index)
 std::uint8_t rounded(double n) {
     return static_cast<std::uint8_t>(std::clamp(std::lround(n), 0L, 255L));
 }
-double shade(const std::array<Pixel,4>& colors, std::uint8_t Pixel::*channel, double u, double v) {
-    // The Windows quad is TL-TR-BR and BR-BL-TL, not a bilinear patch.
-    double tl = colors[0].*channel, tr = colors[1].*channel, br = colors[2].*channel, bl = colors[3].*channel;
-    return u >= v ? tl*(1-u)+tr*(u-v)+br*v : tl*(1-v)+bl*(v-u)+br*u;
-}
-void over(Pixel& dst, Pixel src) {
-    if (src.a == 0) return;
-    if (dst.a == 0 || src.a == 255) { dst = src; return; }
-    unsigned s = src.a*255u, d = dst.a*(255u-src.a), a = s+d;
-    auto blend = [&](unsigned x, unsigned y) { return std::uint8_t((x*s + y*d + a/2)/a); };
-    dst = {blend(src.r,dst.r),blend(src.g,dst.g),blend(src.b,dst.b),std::uint8_t((a+127)/255)};
-}
+void over(Pixel& dst, Pixel src) { blend_over(dst,src); }
 
-Pixel lit(const Tile& t, Pixel s, double u, double v) {
-    auto color=[&](std::uint8_t Pixel::*c) { return rounded((s.*c)*shade(t.diffuse,c,u,v)/255+shade(t.additive,c,u,v)); };
-    return {color(&Pixel::r),color(&Pixel::g),color(&Pixel::b),rounded(s.a*shade(t.diffuse,&Pixel::a,u,v)/255)};
+// Per-corner vertex colour (0x4085db): the texel is multiplied by the diffuse colour and the additive colour
+// is added, both interpolated over the Windows quad's TL-TR-BR and BR-BL-TL triangles (not a bilinear patch).
+// Built once per quad; it evaluates exactly the same expressions as a per-pixel evaluation would.
+class Shader {
+    enum { plain, uniform, corners } mode=plain;
+    unsigned dc[4]{}, ac[3]{};               // uniform diffuse r,g,b,a and additive r,g,b
+    double d[4][4]{}, a[3][4]{};              // [channel][corner tl,tr,br,bl]
+    static std::uint8_t mix(unsigned x, unsigned c, unsigned add) {
+        // round(x*c/255 + add) in integers: x*c/255 is never exactly k+1/2, so this matches the doubles.
+        unsigned n=(2*(x*c+255*add)+255)/510;
+        return std::uint8_t(n>255 ? 255 : n);
+    }
+public:
+    explicit Shader(const Tile& t) {
+        bool same=true;
+        for (int k=0;k<4;++k) {
+            const Pixel& p=t.diffuse[k];
+            const Pixel& q=t.additive[k];
+            d[0][k]=p.r; d[1][k]=p.g; d[2][k]=p.b; d[3][k]=p.a;
+            a[0][k]=q.r; a[1][k]=q.g; a[2][k]=q.b;
+            const Pixel& p0=t.diffuse[0];
+            const Pixel& q0=t.additive[0];
+            same=same && p.r==p0.r && p.g==p0.g && p.b==p0.b && p.a==p0.a && q.r==q0.r && q.g==q0.g && q.b==q0.b;
+        }
+        const Pixel& p0=t.diffuse[0];
+        const Pixel& q0=t.additive[0];
+        dc[0]=p0.r; dc[1]=p0.g; dc[2]=p0.b; dc[3]=p0.a;
+        ac[0]=q0.r; ac[1]=q0.g; ac[2]=q0.b;
+        if (!same) mode=corners;
+        else if (dc[0]!=255 || dc[1]!=255 || dc[2]!=255 || dc[3]!=255 || ac[0] || ac[1] || ac[2]) mode=uniform;
+    }
+    Pixel operator()(Pixel s, double u, double v) const {
+        if (mode==plain) return s;
+        if (mode==uniform) return {mix(s.r,dc[0],ac[0]),mix(s.g,dc[1],ac[1]),mix(s.b,dc[2],ac[2]),mix(s.a,dc[3],0)};
+        double w0, w1, w2;
+        int side;
+        if (u>=v) { w0=1-u; w1=u-v; w2=v; side=1; } else { w0=1-v; w1=v-u; w2=u; side=3; }
+        auto shade=[&](const double* c) { return c[0]*w0+c[side]*w1+c[2]*w2; };
+        auto color=[&](std::uint8_t x, int ch) { return rounded(x*shade(d[ch])/255+shade(a[ch])); };
+        return {color(s.r,0),color(s.g,1),color(s.b,2),rounded(s.a*shade(d[3])/255)};
+    }
+};
+
+// Reused per-thread scratch for per-column texture lookups.
+template<class T> std::vector<T>& scratch(std::size_t n) {
+    thread_local std::vector<T> buffer;
+    if (buffer.size()<n) buffer.resize(n);
+    return buffer;
 }
 
 // Draws the parallelogram p00 + u*(p10-p00) + v*(p01-p00), u,v in [0,1), in world coordinates.
@@ -164,14 +198,36 @@ void draw_parallelogram(Image& out, Rect view, const Tile& t, const Image& img, 
     auto edge=[](double v, int limit){ return int(std::clamp(std::floor(v),0.0,double(limit))); };
     int x0=edge(*std::min_element(xs,xs+4)-view.x,view.w), x1=edge(*std::max_element(xs,xs+4)-view.x+1,view.w);
     int y0=edge(*std::min_element(ys,ys+4)-view.y,view.h), y1=edge(*std::max_element(ys,ys+4)-view.y+1,view.h);
-    for (int y=y0; y<y1; ++y) for (int x=x0; x<x1; ++x) {
-        double px=x+0.5+view.x-p00x, py=y+0.5+view.y-p00y;
-        double u=(px*by-py*bx)/det, v=(ax*py-ay*px)/det;
-        if (u<0 || u>=1 || v<0 || v>=1) continue;
-        int sx=std::min(img.w-1,int(u*img.w)), sy=std::min(img.h-1,int(v*img.h));
-        if (t.flip_x) sx=img.w-1-sx;
-        if (t.flip_y) sy=img.h-1-sy;
-        over(out.pixels[std::size_t(y)*out.w+x],lit(t,img.pixels[std::size_t(sy)*img.w+sx],u,v));
+    const Shader shade(t);
+    for (int y=y0; y<y1; ++y) {
+        double py=y+0.5+view.y-p00y;
+        // u and v are linear along the row; visit only the span where both can lie in [0,1), plus a pixel
+        // either side, and keep the exact per-pixel test.
+        double lo=-1e300, hi=1e300;
+        bool empty=false;
+        auto limit=[&](double slope, double base) {
+            if (slope==0) { empty=empty || base<0 || base>=1; return; }
+            double e0=-base/slope, e1=(1-base)/slope;
+            lo=std::max(lo,std::min(e0,e1));
+            hi=std::min(hi,std::max(e0,e1));
+        };
+        limit(by/det,-py*bx/det);
+        limit(-ay/det,ax*py/det);
+        if (empty || hi<lo) continue;
+        double shift=p00x-view.x-0.5;
+        int xa=std::max(x0,int(std::floor(std::max(lo+shift,-1e9)))-1);
+        int xb=std::min(x1,int(std::ceil(std::min(hi+shift,1e9)))+2);
+        Pixel* row=out.pixels.data()+std::size_t(y)*out.w;
+        for (int x=xa; x<xb; ++x) {
+            double px=x+0.5+view.x-p00x;
+            double u=(px*by-py*bx)/det, v=(ax*py-ay*px)/det;
+            if (u<0 || u>=1 || v<0 || v>=1) continue;
+            int sx=std::min(img.w-1,int(u*img.w)), sy=std::min(img.h-1,int(v*img.h));
+            if (t.flip_x) sx=img.w-1-sx;
+            if (t.flip_y) sy=img.h-1-sy;
+            Pixel s=img.pixels[std::size_t(sy)*img.w+sx];
+            if (s.a) over(row[x],shade(s,u,v));
+        }
     }
 }
 }
@@ -191,7 +247,6 @@ void draw_shaped(Image& out, Rect view, const Tile& t, const Image& img, Shift s
     draw_parallelogram(out,view,t,img,wx(0),wy(0),wx(1),wy(1),wx(3),wy(3));
 }
 
-void blend_over(Pixel& dst, Pixel src) { over(dst,src); }
 
 Map read_map(const Bytes& bytes) {
     Reader r(bytes);
@@ -376,13 +431,27 @@ void draw_tiles(Image& out, Rect view, const std::vector<Tile>& tiles, const Loa
         if (x1<=x0 || y1<=y0) continue;
         const auto& img = load(t.sprite);
         auto wrap = [](int n, int size){ int mod = n%size; return mod<0 ? mod+size : mod; };
-        for (int y=y0; y<y1; ++y) for (int x=x0; x<x1; ++x) {
-            double u=(x+0.5-left)/t.width, v=(y+0.5-top)/t.height;
+        // The texel column and u depend only on x, the texel row and v only on y.
+        auto& us=scratch<double>(std::size_t(x1-x0));
+        auto& sxs=scratch<int>(std::size_t(x1-x0));
+        for (int x=x0; x<x1; ++x) {
+            double u=(x+0.5-left)/t.width;
             int sx=t.repeat ? wrap(int(std::floor(x+0.5+view.x)),img.w) : int(u*img.w);
-            int sy=t.repeat ? wrap(int(std::floor(y+0.5+view.y)),img.h) : int(v*img.h);
             if (t.flip_x) sx=img.w-1-sx;
+            us[x-x0]=u;
+            sxs[x-x0]=sx;
+        }
+        const Shader shade(t);
+        for (int y=y0; y<y1; ++y) {
+            double v=(y+0.5-top)/t.height;
+            int sy=t.repeat ? wrap(int(std::floor(y+0.5+view.y)),img.h) : int(v*img.h);
             if (t.flip_y) sy=img.h-1-sy;
-            over(out.pixels[std::size_t(y)*out.w+x],lit(t,img.pixels[std::size_t(sy)*img.w+sx],u,v));
+            const Pixel* texels=img.pixels.data()+std::size_t(sy)*img.w;
+            Pixel* row=out.pixels.data()+std::size_t(y)*out.w;
+            for (int x=x0; x<x1; ++x) {
+                Pixel s=texels[sxs[x-x0]];
+                if (s.a) over(row[x],shade(s,us[x-x0],v));
+            }
         }
     }
 }

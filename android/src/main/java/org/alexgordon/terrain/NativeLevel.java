@@ -37,6 +37,8 @@ final class NativeLevel implements AutoCloseable {
     /** Top-left world coordinate of a w x h view from the original follow camera. */
     int[] cameraView(int w, int h) throws IOException { return view(handle,w,h); }
     int[] render(int x, int y, int w, int h) throws IOException { return pixels(handle, x, y, w, h); }
+    /** Play frames: fills {@code out} (at least w*h ARGB values) without allocating. */
+    void renderInto(int x, int y, int w, int h, int[] out) throws IOException { pixelsInto(handle, x, y, w, h, out); }
     @Override public void close() { dispose(handle); handle = 0; }
 
     private static native long open(byte[] map, byte[] wrf, byte[] ini, byte[] bonus, byte[] checkpoint,
@@ -52,5 +54,6 @@ final class NativeLevel implements AutoCloseable {
     private static native int[] world(long handle) throws IOException;
     private static native float[] anchor(long handle) throws IOException;
     private static native int[] pixels(long handle, int x, int y, int w, int h) throws IOException;
+    private static native void pixelsInto(long handle, int x, int y, int w, int h, int[] out) throws IOException;
     private static native void dispose(long handle);
 }
