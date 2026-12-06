@@ -1,19 +1,20 @@
 # Alex Gordon level formats and terrain renderer
 
-The Android app has a terrain inspector and a playable level-one prototype:
-run, jump, collect coins and level stars, and wake Lucky to set a checkpoint. It uses the original files
+The Android app has a terrain inspector and a playable level 1: run, jump,
+collect coins and level stars, wake Lucky to set a checkpoint, stomp or avoid
+the turtles, and finish the level at the exit door. It uses the original files
 you select, not bundled artwork. The Windows inspector and Android use the
 same C++ core. The Java reference reader is for verification only.
-This is not yet a full game or a level-completion port.
+Menus, the level-end statistics dialog, sound and the later levels are not ported yet.
 
 This repository tracks source, tests, and the Gradle wrapper. Build products
 and rendered images stay local; supply the original game data separately.
 
 | Folder | What it does |
 | --- | --- |
-| [terrain-core/](terrain-core/) | Shared C++ library: reads maps, draws terrain and actors, and handles movement, coins and checkpoints. |
+| [terrain-core/](terrain-core/) | Shared C++ library: reads maps, draws the level and its actors, and runs the Play-mode tick (movement, coins, checkpoints, turtles, the exit). |
 | [android/](android/) | Phone app: chooses the game folder, calls the shared library, and displays the result. |
-| [windows-terrain-tool/](windows-terrain-tool/) | Windows command-line program: `inspect` prints counts, `render`/`player` write previews, `trace` replays player input. |
+| [windows-terrain-tool/](windows-terrain-tool/) | Windows command-line program: `inspect` prints counts, `render`/`player`/`scene` write previews, `trace` replays movement input, `play` runs scripted gameplay and saves frames. |
 | [java-reference-reader/](java-reference-reader/) | Independent Java map reader and its `InspectLevels` command. Reports counts for comparison; does not draw. |
 | [tests/](tests/) | Checks the readers and renderer. Android device checks live in [android/src/androidTest/](android/src/androidTest/). |
 | `build/` | Local build outputs and test dependencies, not source. The Android APK is built under `android/build/`. |
@@ -81,21 +82,29 @@ The app needs Android 8.0+ and an `arm64-v8a` phone or `x86_64` emulator.
    The app remembers only the selected tree URI. It requests no broad
    storage or network permissions and bundles no game assets.
 5. To **Play level 1**, also supply the following files from your installation:
-   - Under `objects\hero\normal`: `run`, `jump_up`, and `jump_down`, each as
-     a `.jpg` plus its corresponding `_<name>.tga` mask.
+   - Under `objects\hero\normal`: `run`, `jump_up`, `jump_down`, `idle3_in`
+     (the hit pose), `death` and `victory`, each as a `.jpg` plus its
+     corresponding `_<name>.tga` mask.
    - Under `objects\bonus`: `bonus.ini` and the `coin_small`, `coin_big` and
      `superstar` sheets, each as a `.jpg` and its `_<name>.tga` mask.
-   - Under `images\gamemenu`: `score.gif`, `_score.gif`, `stars.jpg`, `_stars.jpg`.
-     Under `images\font`: `PosterBodoniBT.gif` and `_PosterBodoniBT.gif`.
-   - Copy the entire `objects\checkpoint` folder (the INI and all eight
-     JPEG / underscore-mask pairs).
+   - Under `images\gamemenu`: `score.gif`, `stars.jpg`, `downitams_left.jpg`,
+     `downitams_right.jpg` and `heart.gif`, each with its `_<name>` mask.
+     Under `shop`: `menu_botton.jpg` and `_menu_botton.gif`. Under `images\font`:
+     `PosterBodoniBT` and `stage`, each as `.txt`, `.gif` and `_<name>.gif`.
+   - Copy these folders whole: `objects\checkpoint`, `objects\turtle`,
+     `objects\entrance` and `fx` (the water caustics and the exit's TGA-only art).
    - For the scenery, copy these folders: `design1\water`, `design1\decor`,
      `design2\decor`, `design3\decor`, `design6\decor` and `objects\other`.
      If you already copied `data` in full, no additional files are needed.
    Hold **Left** or **Right**, then tap **Jump**. On a PC emulator the arrow
    keys (or A/D) and Space also work. Touch a sleeping Lucky to wake him and
-   set your checkpoint. **Respawn** returns Alex there, or to the level start
-   if none is active. Money, coins, and level stars are kept across respawns. **Viewer**
+   set your checkpoint. Land on a turtle to stun it and scatter coins; touching
+   one from the side costs a heart. With no hearts left Alex loses a life and
+   restarts at the last Lucky with four hearts; the third lost life ends the game.
+   Walking into the stone door at the end raises the flag, opens the crystal
+   gate and shows **LEVEL COMPLETE!**. After that, or **GAME OVER!**, tap the
+   game (or Jump) to play the level again. **Respawn** returns Alex to the last
+   Lucky without costing a life. Money, coins, and level stars are kept across respawns. **Viewer**
    returns to the inspection view. Each Play session starts over. The original
    terrain/standing preview still works without the additional Play assets.
 
@@ -122,10 +131,13 @@ drag to the running viewer. Expected alpha SHA-256 (row-major, one byte per
 pixel): `74ec8823477750c999bb2aa750b59861c74557366c5efce819515ed8e9215e7c`.
 It also runs right from spawn, jumps onto the platform at `y=-150`, and
 verifies two small coins at `x=-5253` and `-5197` award 10 points each, once.
-It retries from the start, takes the upper platforms to Lucky 1, checks pixels
+It retries from the start, takes the upper platforms to Lucky 1 (the sixth jump
+lands on the first turtle, and the later jumps allow for the rebound), checks pixels
 from the sleep/wake sheets, retries at `(-1960,-560)` and lands at `y=-513`.
-From there it jumps to the shelf holding the star at `(-543,-613)`, checks the
-HUD numeral and retries without collecting it twice. A desktop
+From there it hops over the second turtle to the shelf holding the star at `(-543,-613)`, checks the
+HUD numeral and retries without collecting it twice. It then runs into that
+turtle's side and expects exactly one lost heart, restarts the level, and checks
+that the **LEVEL COMPLETE!** banner is drawn where the footage shows it. A desktop
 JVM/Android framework simulation is a separate check; it does not prove the
 APK ran on a phone.
 
@@ -261,11 +273,15 @@ contact commit `0x414540`
   narrow-phase contact, response and integration blocks for **140 ticks** on the
   starting floor. It compares horizontal/vertical position and velocity, reversal,
   a 193.497-unit single-jump rise, landing and release. This is not a recorded
-  playthrough, nor proof of parity for every slope or corner. Old input and actor
-  states such as double jump, swimming, crouching and damage are not implemented.
+  playthrough, nor proof of parity for every slope or corner. Double jump, swimming
+  and crouching are not implemented.
   To inspect a custom route, `terrain trace DATA_DIR MAP_FILE` reads one
   `direction jump` pair per tick on stdin (`-1/0/1`, `0/1`). It prints
   `x y vx vy grounded action frame facing_left`; it does not change saves.
+  `terrain play DATA_DIR MAP_FILE` runs the full Play tick instead: each stdin line
+  is `TICKS DIRECTION JUMP`, `at X Y` (move Alex there) or `shot OUT.png` (save the
+  800 x 600 camera view, without the Java HUD), and it prints Alex's position,
+  hearts, lives, money and the exit state after each line.
 - [Collectibles](terrain-core/collectibles.cpp): the `coins` layer contains 148 small
   coins, 29 big coins and three level stars. Type 1103's property 75 selects
   the bonus descriptor. Subtype 18 uses `[lucky_star]` (`0x41038B`); property
@@ -281,8 +297,16 @@ contact commit `0x414540`
   screen-space plates, grayscale masks and bitmap digits come from the user's
   game data. Layout and formatting follow the installed 800 x 600 Windows
   build (`game_menu.ini` sections `scores` / `star` and native draws `0x47A524`
-  / `0x47AB93`). The phone scales the overlay uniformly with viewport width;
-  touch controls and manual respawn remain port features. Counts
+  / `0x47AB93`). The bottom strip follows `[life]`, `[hit]` and `[level]`: the
+  lives plate with `x3`, one heart per point of health (17 px apart, measured from
+  footage) and the `1-1` plate; **MENU** sits on `shop\menu_botton` as in
+  `Resources.xml` `mnGame` (the button does nothing yet). The phone scales the
+  overlay uniformly with viewport width and keeps the bottom strip on the bottom
+  edge. **LEVEL COMPLETE!** and **GAME OVER!** are the game's own `level_up` /
+  `game_over` strings in the `stage` font, centred with the baseline 4 px below
+  the middle; the continue line uses the HUD font 26 px below the middle. The
+  original says "click your left mouse button to continue"; the port asks for a tap.
+  Touch controls and manual respawn remain port features. Counts
   start fresh each Play session; the original menu is not recreated.
 - [Checkpoints](terrain-core/checkpoints.cpp): the three type-1104 actors on
   the `checkpoints` layer save their own MAP anchors: `(-1960,-560)`,
@@ -295,8 +319,8 @@ contact commit `0x414540`
   (`0x47d9a0` -> `0x412310`) restores it on the existing hero. Keeping coins,
   score and awake markers across a retry is consistent with that path; it was
   not verified by playing the Windows game. The port uses a per-tick box overlap
-  and its own idle random sequence. **Respawn** stands in for the death/Continue
-  flow; there are no lives or checkpoint saves across Play sessions.
+  and its own idle random sequence. **Respawn** is a port shortcut that costs no
+  life; nothing is saved across Play sessions.
 - [Scenery](terrain-core/scenery.cpp): Play draws every sprite layer of the map
   in its original order, not just the two terrain layers: sky and underwater
   backdrop, distant treeline and sea, clouds, dunes, palms, signs, bushes and
@@ -320,21 +344,59 @@ contact commit `0x414540`
   `(gap-30)^3/100^2` and `(gap-80)^3/80^2`, and jumps when the gap exceeds 130 /
   160 px (`0x437e60`). It is clamped to the MAP size centred on the origin
   (`0x438370`; 12800 x 3000 for level 1). The port steps it with each 10 ms
-  tick, snaps it on Respawn, and omits the original 120 px movement lead and
-  shake, whose inputs are not identified yet.
-- Not yet reproduced: bush sway (type 204
-  stores spring settings), cloud drift (type 213), animated water and
-  reflections (201-203, drawn as still images), water caustics (1127), the exit
-  door and flagstick, and the bottom HUD (lives, health, level label, MENU).
-- The installed map also places five turtle enemies; their presence does **not**
-  establish their runtime behavior. The penguins seen in gameplay footage are
-  Trams, the tutorial guide (the eight type-207 markers). Swimming, menus,
-  later worlds and transitions also remain open.
+  tick, snaps it on Respawn, and omits the original 120 px movement lead.
+- Scenery animation, all driven by the 10 ms tick: **bushes** (type 204,
+  `0x432e40`) sway one edge with MAP 80/81 periods and 82/83 amplitudes, and spring
+  away when Alex brushes through them (props 84-90); **clouds** (213) drift by
+  MAP 124/100 units per tick and wrap around the level; the **sea**, **reflection**
+  and **waterline** strips (201-203) are 5 x 5 or 5 x 2 meshes whose vertices bob
+  +-8 px over 4 s, and the sea's texture follows the camera; **caustics** (1127)
+  circle `fx\water_caustics2.tga` and blend it as 2 x source x destination.
+  Random phases use the game's own LCG with a fixed seed, so they will not line
+  up with a particular Windows run.
+- [Turtles](terrain-core/enemies.cpp) (type 1107, `cWarrior` kind 7, `turtle.ini`):
+  each idles 2 s (MAP 140) with a random idle clip, then walks at up to 0.7 units/tick
+  to the far end of its MAP 54 range, turning early at walls and ledges. The art
+  faces left and is mirrored when walking right. Landing with the feet above 80%
+  of the turtle's height stuns it (it drops out of the level) and bounces Alex
+  (3 units plus a thrust over 24 ticks; the thrust curve is a port inference) and
+  scatters 5-11 coins (`[drop_item]`). Dropped coins add money but not the
+  `n/177` tally; their arc and a 0.25 s pickup delay are fitted to footage 3:34,
+  and life/armor drops become small coins. Any other overlap costs one heart and
+  knocks Alex 8 units away and down (`0x440bf0`, `0x41d250`).
+- [Hearts and lives](terrain-core/game.cpp): a hit starts 100 ticks of blinking
+  invulnerability (hidden 6 ticks, shown 5) and the `[damage]` pose. At zero hearts
+  Alex plays `[die]`, loses a life and restarts at the last Lucky with four hearts
+  (the 0.5 s pause before the restart is a port choice); losing the third life
+  shows **GAME OVER!**. Whether stomped turtles return after a lost life is unknown;
+  the port leaves them stunned.
+- [Level exit](terrain-core/exit.cpp) (`cEntrance` 1105 and `cEntranceFlag` 1106,
+  `entrance.ini`): until it is reached, the door's pupils lean up to 8 px toward
+  Alex's head under the eyelid plate (`0x4613f0`). Contact locks input; the flag
+  grows and climbs the pole over 1 s while waving (16 frames per 700 ms), and orange
+  sparkles start over the crystal. Then the rock dissolves: the door art is a 32 x 32
+  grid on a jittered mesh (`0x460970`, `0x470410`); its 785 solid cells are released
+  top-down in random columns, five per tick, each fading over 250 ms and sending out
+  a rock chip, dust, a spark and an additive blue light ray (`0x460b70`, the
+  engine's three-keyframe particle types from `0x42ca60`). Sand dust rises from
+  the base, and the camera shakes for 2 s by at most 1.7 px, added after the map
+  clamp. The crystal gate appears 182 ticks later, pulsing, with a light sheen
+  (`blink.tga`) sweeping down it every 2.5-6.5 s. Alex waits on the ground, waves
+  (`[win]`), and after 150 ticks the banner appears; the footage shows him fading
+  out during those 150 ticks, so the port fades him too. The original's contact
+  box is not traced: in footage 5:10 the flag starts once Alex reaches the
+  door's centre line, so the port triggers there rather than at the rock's edge.
+  The world-1 dust tint and the particles' place in the draw order are inferred.
+  The statistics dialog, sounds and the move to level 1-2 are not reproduced;
+  a tap replays level 1.
+- The penguins seen in gameplay footage are Trams, the tutorial guide (the eight
+  type-207 markers); their hint bubbles are not drawn. Swimming, menus, later
+  worlds and transitions also remain open.
 
-**Next reference loops:** (1) observe a turtle encounter and verify patrol, contact and
-damage; (2) activate a checkpoint, die and compare the respawn; (3) verify the actual
-exit trigger, HUD and transition before claiming level completion. Work from one
-repeatable original-game action at a time; asset names alone do not prove behavior.
+**Next reference loops:** (1) compare a recorded death and respawn with the port's
+timing; (2) trace the door-break particles and the level-end dialog; (3) start
+level 1-2. Work from one repeatable original-game action at a time; asset names
+alone do not prove behavior.
 
 To repeat the integration check, set `JAVA_HOME` to your JDK and install
 `Pillow` and `unicorn` into a local Python environment (test-only).

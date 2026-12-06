@@ -76,8 +76,9 @@ final class GameFolder {
         return path.substring(0,split)+"_"+path.substring(split);
     }
 
-    private Bitmap decode(String path) throws IOException {
-        byte[] data=read(path,false);
+    private Bitmap decode(String path) throws IOException { return decode(read(path,false),path); }
+
+    private static Bitmap decode(byte[] data, String path) throws IOException {
         BitmapFactory.Options opts=new BitmapFactory.Options();
         opts.inJustDecodeBounds=true;
         BitmapFactory.decodeByteArray(data,0,data.length,opts);
@@ -91,11 +92,19 @@ final class GameFolder {
         return bitmap;
     }
 
-    // Interface sprites have a same-format grayscale companion (GIF or JPEG), not a TGA mask.
+    // Interface sprites have a grayscale companion `_name` (GIF or JPEG, not always the colour's format).
     private Bitmap hudSprite(String path) throws IOException {
         Bitmap color=decode(path);
         try {
-            Bitmap mask=decode(maskPath(path));
+            String stem=maskPath(path.substring(0,path.lastIndexOf('.')));
+            String found=null;
+            byte[] bytes=null;
+            for (String ext : new String[]{path.substring(path.lastIndexOf('.')),".gif",".jpg"}) {
+                bytes=read(stem+ext,true);
+                if (bytes!=null) { found=stem+ext; break; }
+            }
+            if (bytes==null) throw new IOException("Missing mask for "+path);
+            Bitmap mask=decode(bytes,found);
             try {
                 int w=color.getWidth(), h=color.getHeight();
                 if (w!=mask.getWidth() || h!=mask.getHeight()) throw new IOException("HUD mask size differs: "+path);
@@ -112,9 +121,40 @@ final class GameFolder {
         } finally { color.recycle(); }
     }
 
+    // Effect sprites (rock chips, dust, rays) are GIFs; an optional grayscale `_name.gif` holds the alpha.
+    private void gifTexture(NativeLevel level, String key, byte[] gif) throws IOException {
+        Bitmap color=decode(gif,key+".gif");
+        try {
+            int w=color.getWidth(), h=color.getHeight();
+            int[] pixels=new int[w*h];
+            color.getPixels(pixels,0,w,0,0,w,h);
+            byte[] maskBytes=read(maskPath(key+".gif"),true);
+            if (maskBytes!=null) {
+                Bitmap mask=decode(maskBytes,maskPath(key+".gif"));
+                try {
+                    if (mask.getWidth()!=w || mask.getHeight()!=h) throw new IOException("GIF mask size differs: "+key);
+                    int[] row=new int[w];
+                    for (int y=0;y<h;y++) {
+                        mask.getPixels(row,0,w,0,y,w,1);
+                        for (int x=0;x<w;x++) pixels[y*w+x]=(pixels[y*w+x]&0x00ffffff)|(((row[x]>>>16)&255)<<24);
+                    }
+                } finally { mask.recycle(); }
+            }
+            level.texture(key,w,h,pixels,null);
+        } finally { color.recycle(); }
+    }
+
     PlayHud loadHud() throws IOException {
-        return new PlayHud(hudSprite("images/gamemenu/score.gif"),hudSprite("images/gamemenu/stars.jpg"),
-                hudSprite("images/font/posterbodonibt.gif"));
+        PlayHud.Art art=new PlayHud.Art();
+        art.money=hudSprite("images/gamemenu/score.gif");
+        art.stars=hudSprite("images/gamemenu/stars.jpg");
+        art.menu=hudSprite("shop/menu_botton.jpg");
+        art.livesStrip=hudSprite("images/gamemenu/downitams_left.jpg");
+        art.levelPlate=hudSprite("images/gamemenu/downitams_right.jpg");
+        art.heart=hudSprite("images/gamemenu/heart.gif");
+        art.font=new BitmapFont(read("images/font/posterbodonibt.txt",false),hudSprite("images/font/posterbodonibt.gif"));
+        art.banner=new BitmapFont(read("images/font/stage.txt",false),hudSprite("images/font/stage.gif"));
+        return new PlayHud(art,"1-1");
     }
 
     NativeLevel load(boolean play) throws IOException {
@@ -122,14 +162,24 @@ final class GameFolder {
         byte[] wrf = read("maps/map1-1.wrf", !play);
         byte[] ini = wrf == null ? null : read("objects/hero/cat.ini", false);
         NativeLevel level = new NativeLevel(map, wrf, ini, play ? read("objects/bonus/bonus.ini",false) : null,
-                play ? read("objects/checkpoint/checkpoint.ini",false) : null);
+                play ? read("objects/checkpoint/checkpoint.ini",false) : null,
+                play ? read("objects/turtle/turtle.ini",false) : null,
+                play ? read("objects/entrance/entrance.ini",false) : null);
         boolean complete = false;
         try {
             for (String key : level.spriteKeys()) {
                 byte[] mask = read(maskPath(key + ".tga"),
                         !key.startsWith("objects/hero/") && !key.startsWith("objects/bonus/") &&
-                        !key.startsWith("objects/checkpoint/"));
-                Bitmap bitmap=decode(key + ".jpg");
+                        !key.startsWith("objects/checkpoint/") && !key.startsWith("objects/turtle/"));
+                byte[] jpeg = read(key + ".jpg", true);
+                if (jpeg == null) {
+                    byte[] gif = read(key + ".gif", true);
+                    if (gif != null) { gifTexture(level, key, gif); continue; }
+                    // A few sprites exist only as TGA (door pupils, gate sheen, water caustics).
+                    level.textureTga(key, read(key + ".tga", false), mask);
+                    continue;
+                }
+                Bitmap bitmap=decode(jpeg, key + ".jpg");
                 try {
                     int w = bitmap.getWidth(), h = bitmap.getHeight();
                     int[] pixels = new int[w * h];

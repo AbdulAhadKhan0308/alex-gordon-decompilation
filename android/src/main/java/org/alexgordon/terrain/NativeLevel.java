@@ -7,22 +7,29 @@ final class NativeLevel implements AutoCloseable {
     static { System.loadLibrary("alexterrain"); }
     private long handle;
 
-    NativeLevel(byte[] map, byte[] wrf, byte[] ini, byte[] bonus, byte[] checkpoint) throws IOException {
-        handle = open(map,wrf,ini,bonus,checkpoint);
+    NativeLevel(byte[] map, byte[] wrf, byte[] ini, byte[] bonus, byte[] checkpoint, byte[] turtle, byte[] entrance)
+            throws IOException {
+        handle = open(map,wrf,ini,bonus,checkpoint,turtle,entrance);
     }
     String[] spriteKeys() throws IOException { return keys(handle); }
     void texture(String key, int w, int h, int[] rgb, byte[] mask) throws IOException {
         put(handle, key, w, h, rgb, mask);
     }
+    /** For sprites the game ships only as TGA, decoded natively. */
+    void textureTga(String key, byte[] tga, byte[] mask) throws IOException { putTga(handle, key, tga, mask); }
     int[] bounds() throws IOException { return world(handle); }
     float[] playerAnchor() throws IOException { return anchor(handle); }
     int advance(int ticks, int direction, boolean jump) throws IOException { return step(handle,ticks,direction,jump); }
     void respawn() throws IOException { respawnAtCheckpoint(handle); }
+    /** Back to the level's opening state: start position, all coins, turtles and the closed door. */
+    void restart() throws IOException { restartLevel(handle); }
+    static final int PLAYING=0, COMPLETE=1, GAME_OVER=2;
     static final class Progress {
-        final int coins, totalCoins, starMask, starSlots, score, checkpoint;
+        final int coins, totalCoins, starMask, starSlots, score, checkpoint, lives, health, outcome, outcomeTicks;
         Progress(int[] values) {
             coins=values[0]; totalCoins=values[1]; starMask=values[2]; starSlots=values[3];
-            score=values[4]; checkpoint=values[5];
+            score=values[4]; checkpoint=values[5]; lives=values[6]; health=values[7];
+            outcome=values[8]; outcomeTicks=values[9];
         }
         int starCount() { return Integer.bitCount(starMask); }
     }
@@ -32,13 +39,16 @@ final class NativeLevel implements AutoCloseable {
     int[] render(int x, int y, int w, int h) throws IOException { return pixels(handle, x, y, w, h); }
     @Override public void close() { dispose(handle); handle = 0; }
 
-    private static native long open(byte[] map, byte[] wrf, byte[] ini, byte[] bonus, byte[] checkpoint) throws IOException;
+    private static native long open(byte[] map, byte[] wrf, byte[] ini, byte[] bonus, byte[] checkpoint,
+                                    byte[] turtle, byte[] entrance) throws IOException;
     private static native int step(long handle, int ticks, int direction, boolean jump) throws IOException;
     private static native void respawnAtCheckpoint(long handle) throws IOException;
+    private static native void restartLevel(long handle) throws IOException;
     private static native int[] progress(long handle) throws IOException;
     private static native int[] view(long handle, int w, int h) throws IOException;
     private static native String[] keys(long handle) throws IOException;
     private static native void put(long handle, String key, int w, int h, int[] rgb, byte[] mask) throws IOException;
+    private static native void putTga(long handle, String key, byte[] tga, byte[] mask) throws IOException;
     private static native int[] world(long handle) throws IOException;
     private static native float[] anchor(long handle) throws IOException;
     private static native int[] pixels(long handle, int x, int y, int w, int h) throws IOException;

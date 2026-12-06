@@ -23,9 +23,50 @@ struct Definition {
 };
 
 // Sprite-backed classes drawn as quads: 200 static, 201 water, 202 reflection, 203 waterline,
-// 204 swaying decor and 213 cloud. The port draws all of them statically.
+// 204 swaying decor, 213 cloud and 1127 water caustics. The exit door (1105) and its flagstick (1106)
+// are kept in their layer slot so the level-exit actor can draw them in the original order.
 bool is_scenery_type(unsigned type) {
-    return type==200 || type==201 || type==202 || type==203 || type==204 || type==213;
+    return type==200 || type==201 || type==202 || type==203 || type==204 || type==213 || type==1127 ||
+           type==1105 || type==1106;
+}
+
+// MSVC rand(): the game seeds it elsewhere, so phases will not match a particular Windows run.
+struct OriginalRand {
+    std::uint32_t state=1;
+    int next() { state=state*214013u+2531011u; return int((state>>16)&0x7fff); }
+};
+
+void animate(SceneryQuad& q, const std::map<unsigned,double>& p, OriginalRand& rng) {
+    auto get=[&](unsigned id, double fallback=0) { auto it=p.find(id); return it==p.end() ? fallback : it->second; };
+    auto waves=[&](int cols, int rows, bool all, bool middle_only) {
+        q.wave.cols=cols; q.wave.rows=rows;
+        q.wave.phase.assign(std::size_t(cols+1)*(rows+1),-1);
+        for (int j=0;j<=rows;++j) for (int i=0;i<=cols;++i) {
+            bool inner=i>0 && i<cols && j>0 && j<rows;
+            if (all || (middle_only ? (j==1 && i>0 && i<cols) : inner)) q.wave.phase[std::size_t(j)*(cols+1)+i]=rng.next()%2000;
+        }
+    };
+    switch (q.type) {
+        case 204: {
+            auto& s=q.sway;
+            s.edge=int(get(79)); s.period_x=int(get(80)); s.period_y=int(get(81));
+            s.amp_x=float(get(82)); s.amp_y=float(get(83)); s.max_x=float(get(84)); s.max_y=float(get(85));
+            s.couple=float(get(86)); s.push=float(get(87)); s.spring=float(get(88)); s.rate=float(get(89)); s.damp=float(get(90));
+            if (s.edge<0 || s.edge>3 || s.period_x<0 || s.period_y<0) throw std::runtime_error("invalid sway settings");
+            q.time=(std::int64_t(rng.next())*(s.period_x+s.period_y))>>15;   // 0x432df0
+            break;
+        }
+        case 213: q.drift_x=float(get(124)/100); q.drift_y=float(get(125)/100); break;  // 0x45ae20
+        case 201: q.wave.near_factor=float(get(72,1)); q.wave.scroll=true; waves(5,5,false,false); break;
+        case 202: waves(5,2,false,true); break;
+        case 203: q.wave.scroll=true; waves(5,2,true,false); break;
+        case 1127:
+            q.caustic={int(get(95)),int(get(54)),float(get(93)),float(get(94))};
+            if (q.caustic.period<=0) throw std::runtime_error("invalid caustic period");
+            q.time=std::int64_t(get(53))%(2*std::int64_t(q.caustic.period));
+            break;
+        default: break;
+    }
 }
 
 }
@@ -114,23 +155,18 @@ Pixel lit(const Tile& t, Pixel s, double u, double v) {
     return {color(&Pixel::r),color(&Pixel::g),color(&Pixel::b),rounded(s.a*shade(t.diffuse,&Pixel::a,u,v)/255)};
 }
 
-// Rotates the quad's local rectangle around its anchor. Positive degrees turn counter-clockwise on
-// screen (Game.exe 0x40782c: world = anchor + (c*u + s*v, -s*u + c*v)).
-template<class Texture>
-void draw_rotated(Image& out, Rect view, const Tile& t, Texture texture) {
-    const double rad=t.angle*3.14159265358979323846/180, c=std::cos(rad), s=std::sin(rad);
-    double lo_x=1e30, lo_y=1e30, hi_x=-1e30, hi_y=-1e30;
-    for (double lx : {double(t.ox),double(t.ox)+t.width}) for (double ly : {double(t.oy),double(t.oy)+t.height}) {
-        double wx=t.x+lx*c+ly*s, wy=t.y-lx*s+ly*c;
-        lo_x=std::min(lo_x,wx); hi_x=std::max(hi_x,wx); lo_y=std::min(lo_y,wy); hi_y=std::max(hi_y,wy);
-    }
+// Draws the parallelogram p00 + u*(p10-p00) + v*(p01-p00), u,v in [0,1), in world coordinates.
+void draw_parallelogram(Image& out, Rect view, const Tile& t, const Image& img, double p00x, double p00y,
+                        double p10x, double p10y, double p01x, double p01y) {
+    const double ax=p10x-p00x, ay=p10y-p00y, bx=p01x-p00x, by=p01y-p00y, det=ax*by-ay*bx;
+    if (std::abs(det)<1e-9) return;
+    const double xs[]={p00x,p10x,p01x,p10x+bx}, ys[]={p00y,p10y,p01y,p10y+by};
     auto edge=[](double v, int limit){ return int(std::clamp(std::floor(v),0.0,double(limit))); };
-    int x0=edge(lo_x-view.x,view.w), x1=edge(hi_x-view.x+1,view.w), y0=edge(lo_y-view.y,view.h), y1=edge(hi_y-view.y+1,view.h);
-    if (x1<=x0 || y1<=y0) return;
-    const Image& img=texture();
+    int x0=edge(*std::min_element(xs,xs+4)-view.x,view.w), x1=edge(*std::max_element(xs,xs+4)-view.x+1,view.w);
+    int y0=edge(*std::min_element(ys,ys+4)-view.y,view.h), y1=edge(*std::max_element(ys,ys+4)-view.y+1,view.h);
     for (int y=y0; y<y1; ++y) for (int x=x0; x<x1; ++x) {
-        double dx=x+0.5+view.x-t.x, dy=y+0.5+view.y-t.y;
-        double u=(dx*c-dy*s-t.ox)/t.width, v=(dx*s+dy*c-t.oy)/t.height;
+        double px=x+0.5+view.x-p00x, py=y+0.5+view.y-p00y;
+        double u=(px*by-py*bx)/det, v=(ax*py-ay*px)/det;
         if (u<0 || u>=1 || v<0 || v>=1) continue;
         int sx=std::min(img.w-1,int(u*img.w)), sy=std::min(img.h-1,int(v*img.h));
         if (t.flip_x) sx=img.w-1-sx;
@@ -139,6 +175,23 @@ void draw_rotated(Image& out, Rect view, const Tile& t, Texture texture) {
     }
 }
 }
+
+// Positive degrees turn counter-clockwise on screen (Game.exe 0x40782c: world = anchor + (c*u + s*v, -s*u + c*v)).
+void draw_shaped(Image& out, Rect view, const Tile& t, const Image& img, Shift shift, int edge) {
+    if (out.w!=view.w || out.h!=view.h) throw std::runtime_error("quad viewport mismatch");
+    if (edge<0 || edge>3) throw std::runtime_error("invalid quad edge");
+    // cSkewTile: definition flags 0x100 (flip_y) swap edges 0/2 and 0x80 (flip_x) swap 1/3.
+    if (t.flip_y && edge%2==0) edge=2-edge;
+    if (t.flip_x && edge%2==1) edge=4-edge;
+    double cx[]={t.ox,t.ox+t.width,t.ox+t.width,t.ox}, cy[]={t.oy,t.oy,t.oy+t.height,t.oy+t.height};
+    for (int corner : {edge,(edge+1)%4}) { cx[corner]+=shift.x; cy[corner]+=shift.y; }
+    const double rad=t.angle*3.14159265358979323846/180, c=std::cos(rad), s=std::sin(rad);
+    auto wx=[&](int i){ return t.x+cx[i]*c+cy[i]*s; };
+    auto wy=[&](int i){ return t.y-cx[i]*s+cy[i]*c; };
+    draw_parallelogram(out,view,t,img,wx(0),wy(0),wx(1),wy(1),wx(3),wy(3));
+}
+
+void blend_over(Pixel& dst, Pixel src) { over(dst,src); }
 
 Map read_map(const Bytes& bytes) {
     Reader r(bytes);
@@ -210,10 +263,16 @@ Point detail::placed_anchor(const Bytes& bytes, Block instance, unsigned index, 
     return {marker.x,marker.y};
 }
 
+Tile detail::read_quad(const Bytes& bytes, const Map& map, unsigned index) {
+    const auto& instance=map.instances.at(index);
+    return read_tile(bytes,instance,read_definition(bytes,map.definitions.at(instance.tag)),index);
+}
+
 std::vector<SceneryLayer> read_scenery_layers(const Bytes& bytes, const Map& map) {
     std::vector<std::optional<Definition>> defs(map.definitions.size());
     std::vector<bool> seen(map.instances.size());
     std::vector<SceneryLayer> layers;
+    OriginalRand rng;
     for (const auto& block : map.layers) {
         Reader r(bytes,block.payload,block.end);
         r.skip(30);
@@ -243,9 +302,11 @@ std::vector<SceneryLayer> read_scenery_layers(const Bytes& bytes, const Map& map
             if (!is_scenery_type(prototype.tag)) continue;
             auto& d=defs[instance.tag];
             if (!d) d=read_definition(bytes,prototype);
-            auto quad=read_tile(bytes,instance,*d,id-1);
-            if (quad.layer!=layer.name) throw std::runtime_error("scenery layer name mismatch");
-            layer.quads.push_back(std::move(quad));
+            auto& q=layer.quads.emplace_back();
+            q.tile=read_tile(bytes,instance,*d,id-1);
+            q.type=prototype.tag;
+            if (q.tile.layer!=layer.name) throw std::runtime_error("scenery layer name mismatch");
+            if (q.type!=200) animate(q,detail::numeric_properties(bytes,instance),rng);
         }
     }
     return layers;
@@ -295,19 +356,25 @@ Rect bounds(const std::vector<Tile>& tiles) {
 
 Image render(const std::vector<Tile>& tiles, Rect view, const LoadSprite& load) {
     Image out(view.w,view.h);
-    std::map<std::string,Image> sprites;
+    draw_tiles(out,view,tiles,load);
+    return out;
+}
+
+void draw_tiles(Image& out, Rect view, const std::vector<Tile>& tiles, const LoadSprite& load) {
+    if (out.w!=view.w || out.h!=view.h) throw std::runtime_error("tile viewport mismatch");
     for (const auto& t : tiles) {
-        auto texture=[&]() -> const Image& {
-            auto it = sprites.find(t.sprite);
-            if (it == sprites.end()) it = sprites.emplace(t.sprite,load(t.sprite)).first;
-            return it->second;
-        };
-        if (t.angle != 0) { draw_rotated(out,view,t,texture); continue; }
+        if (t.angle != 0) {
+            // Cull by the rotated quad's circumscribed square before loading the texture.
+            double reach=std::hypot(std::max(std::abs(t.ox),std::abs(t.ox+t.width)),std::max(std::abs(t.oy),std::abs(t.oy+t.height)));
+            if (t.x+reach<view.x || t.x-reach>view.x+view.w || t.y+reach<view.y || t.y-reach>view.y+view.h) continue;
+            draw_shaped(out,view,t,load(t.sprite),{},0);
+            continue;
+        }
         double left = double(t.x+t.ox)-view.x, top = double(t.y+t.oy)-view.y;
         auto edge = [](double v, int limit){ return int(std::clamp(std::ceil(v-0.5),0.0,double(limit))); };
         int x0=edge(left,view.w), x1=edge(left+t.width,view.w), y0=edge(top,view.h), y1=edge(top+t.height,view.h);
         if (x1<=x0 || y1<=y0) continue;
-        const auto& img = texture();
+        const auto& img = load(t.sprite);
         auto wrap = [](int n, int size){ int mod = n%size; return mod<0 ? mod+size : mod; };
         for (int y=y0; y<y1; ++y) for (int x=x0; x<x1; ++x) {
             double u=(x+0.5-left)/t.width, v=(y+0.5-top)/t.height;
@@ -318,7 +385,43 @@ Image render(const std::vector<Tile>& tiles, Rect view, const LoadSprite& load) 
             over(out.pixels[std::size_t(y)*out.w+x],lit(t,img.pixels[std::size_t(sy)*img.w+sx],u,v));
         }
     }
-    return out;
+}
+
+Image decode_tga(const Bytes& tga) {
+    Reader r(tga);
+    unsigned id=r.u8(), cmap=r.u8(), type=r.u8();
+    unsigned first=r.u16(), count=r.u16(), entry=r.u8();
+    r.skip(4);
+    unsigned w=r.u16(), h=r.u16(), depth=r.u8(), flags=r.u8();
+    if (!w || !h || (flags & 0xc0)) throw std::runtime_error("unsupported TGA layout");
+    r.skip(id);
+    std::vector<Pixel> palette;
+    if (cmap) {
+        if (cmap!=1 || (entry!=24 && entry!=32)) throw std::runtime_error("unsupported TGA palette");
+        palette.resize(first+count);
+        for (unsigned i=0;i<count;++i) {
+            auto& p=palette[first+i];
+            p.b=r.u8(); p.g=r.u8(); p.r=r.u8(); p.a=entry==32 ? r.u8() : 255;
+        }
+    }
+    if (!((type==1 && cmap && depth==8) || (type==2 && (depth==24 || depth==32)) || (type==3 && depth==8)))
+        throw std::runtime_error("unsupported TGA image type");
+    Image img{int(w),int(h)};
+    for (unsigned y=0; y<h; ++y) for (unsigned x=0; x<w; ++x) {
+        unsigned row = flags & 32 ? y : h-1-y, col = flags & 16 ? w-1-x : x;
+        Pixel p{};
+        if (type==1) {
+            unsigned index=r.u8();
+            if (index>=palette.size()) throw std::runtime_error("TGA palette index out of range");
+            p=palette[index];
+        } else if (type==2) {
+            p.b=r.u8(); p.g=r.u8(); p.r=r.u8(); p.a=depth==32 ? r.u8() : 255;
+        } else {
+            p.r=p.g=p.b=r.u8(); p.a=255;
+        }
+        img.pixels[std::size_t(row)*w+col]=p;
+    }
+    return img;
 }
 
 void composite(Image& target, const Image& source, int sx, int sy) {
@@ -332,17 +435,21 @@ void composite(Image& target, const Image& source, int sx, int sy) {
 }
 
 void draw_player_frame(Image& out, Rect view, Point anchor, const Image& strip, int frames, int frame,
-                       int offset_x, int offset_y, bool face_left) {
+                       int offset_x, int offset_y, bool face_left, int opacity) {
     if (out.w != view.w || out.h != view.h) throw std::runtime_error("player viewport mismatch");
     if (frames <= 0 || strip.h % frames != 0 || frame<0 || frame>=frames)
         throw std::runtime_error("invalid hero strip or animation frame");
+    if (opacity<=0) return;
+    opacity=std::min(opacity,255);
     const auto left = std::lround(anchor.x) + std::int64_t(offset_x) - view.x;
     const auto top = std::lround(anchor.y) + std::int64_t(offset_y) - view.y;
     int h = strip.h / frames;
     for (auto y=std::max<std::int64_t>(0,-top); y<std::min<std::int64_t>(h,out.h-top); ++y)
-        for (auto x=std::max<std::int64_t>(0,-left); x<std::min<std::int64_t>(strip.w,out.w-left); ++x)
-            over(out.pixels[std::size_t(top+y)*out.w+left+x],
-                 strip.pixels[std::size_t(y+frame*h)*strip.w+(face_left?strip.w-1-x:x)]);
+        for (auto x=std::max<std::int64_t>(0,-left); x<std::min<std::int64_t>(strip.w,out.w-left); ++x) {
+            auto src=strip.pixels[std::size_t(y+frame*h)*strip.w+(face_left?strip.w-1-x:x)];
+            if (opacity<255) src.a=std::uint8_t((src.a*opacity+127)/255);
+            over(out.pixels[std::size_t(top+y)*out.w+left+x],src);
+        }
 }
 
 void draw_standing_player(Image& out, Rect view, const StandingPlayer& player, const Image& strip) {

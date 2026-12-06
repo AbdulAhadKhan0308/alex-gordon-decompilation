@@ -2,8 +2,10 @@
 
 #include "player.hpp"
 
+#include <cmath>
 #include <cstring>
 #include <limits>
+#include <map>
 #include <stdexcept>
 
 namespace ag::detail {
@@ -72,6 +74,35 @@ inline Property property(Reader& r) {
     }
     return p;
 }
+
+inline double number(const Property& p) {
+    switch (p.type) {
+        case 8: return p.number;
+        case 7: { float f; std::memcpy(&f,&p.integer,sizeof f); return f; }
+        case 4: return std::int32_t(p.integer);
+        case 5: return std::int16_t(p.integer);
+        case 9: throw std::runtime_error("text property "+std::to_string(p.id)+" used as a number");
+        default: return p.integer;
+    }
+}
+
+// The numeric properties of a placed instance, after its 30-byte colour prefix.
+inline std::map<unsigned,double> numeric_properties(const Bytes& bytes, Block instance) {
+    Reader r(bytes,instance.payload,instance.end);
+    r.skip(30);
+    std::map<unsigned,double> values;
+    while (!r.done()) {
+        auto p=property(r);
+        if (p.type==9) continue;
+        double v=number(p);
+        if (!std::isfinite(v) || std::abs(v)>1e7) throw std::runtime_error("invalid property "+std::to_string(p.id));
+        values[p.id]=v;
+    }
+    return values;
+}
+
+// The sprite quad of any placed instance: its definition's sprite and flags plus the instance transform.
+Tile read_quad(const Bytes& bytes, const Map& map, unsigned index);
 
 // Layer member IDs are one-based; an instance's definition index is zero-based.
 template<class Visit>

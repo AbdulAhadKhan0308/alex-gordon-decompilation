@@ -3,58 +3,82 @@ package org.alexgordon.terrain;
 import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.graphics.Paint;
-import android.graphics.Rect;
-import java.io.IOException;
 import java.util.Locale;
 
-/** The money and level-star plates in the original 800-wide screen coordinate system. */
+/**
+ * The in-level HUD from data/game_menu.ini and the mnGame module of data/Resources.xml, laid out in the
+ * original 800 x 600 screen space. Top elements keep their top edge; on a taller phone screen the bottom
+ * strip stays anchored to the bottom edge.
+ */
 final class PlayHud {
-    private final Bitmap bag, star, font;
-    private final Rect[] digits=new Rect[10];
-    private final Rect dest=new Rect();
+    static final class Art {
+        Bitmap money, stars, menu, livesStrip, levelPlate, heart;
+        BitmapFont font, banner;
+    }
+    // Resources.xml level_up / game_over (FONT_STAGE); the continue line uses FONT_GENERAL. The original
+    // says "click your left mouse button to continue"; the port asks for a tap instead.
+    static final String COMPLETE="LEVEL COMPLETE!", GAME_OVER="GAME OVER!", CONTINUE="tap the screen to continue";
+    // Footage 5:16: the headline settles from about twice its size in ~0.4 s.
+    private static final int ZOOM_TICKS=40;
+    private final Art art;
+    private final String level;
     private final Paint paint=new Paint(Paint.FILTER_BITMAP_FLAG);
     private int lastMoney=-1;
     private String money;
 
-    PlayHud(Bitmap bag, Bitmap star, Bitmap font) throws IOException {
-        this.bag=bag; this.star=star; this.font=font;
-        if (bag.getWidth()!=166 || bag.getHeight()!=44 || star.getWidth()!=107 || star.getHeight()!=43 ||
-                font.getWidth()!=2170 || font.getHeight()!=25)
-            throw new IOException("Unsupported money plate, star plate or FONT_GENERAL atlas dimensions");
-        // Decimal glyphs 52-61 in PosterBodoniBT.txt, separated by one atlas pixel.
-        int x=701;
-        for (int i=0;i<digits.length;i++) {
-            int width=i==1 ? 8 : i==4 ? 12 : 11;
-            digits[i]=new Rect(x,0,x+width,24);
-            x+=width+1;
-        }
+    PlayHud(Art art, String level) {
+        this.art=art; this.level=level;
     }
 
-    private void number(Canvas canvas,String text,int x,int baseline) {
-        for (int i=0;i<text.length();i++) {
-            int digit=text.charAt(i)-'0';
-            if (digit==1 && i>0 && text.charAt(i-1)=='1') --x;
-            int left=x+(digit==1 ? 1 : digit==4 ? -1 : 0);
-            Rect src=digits[digit];
-            dest.set(left,baseline-18,left+src.width(),baseline-18+src.height());
-            canvas.drawBitmap(font,src,dest,paint);
-            x+=11;
-        }
-    }
+    private void text(Canvas canvas,String s,int x,int baseline) { art.font.draw(canvas,paint,s,x,baseline); }
 
-    void draw(Canvas canvas,int width,NativeLevel.Progress progress) {
-        if (progress.score!=lastMoney) {
-            money=String.format(Locale.ROOT,"%07d",progress.score);
-            lastMoney=progress.score;
+    void draw(Canvas canvas,int width,int height,NativeLevel.Progress p) {
+        if (p.score!=lastMoney) {
+            money=String.format(Locale.ROOT,"%07d",p.score);
+            lastMoney=p.score;
         }
-        int saved=canvas.save();
         float scale=width/800f;
+        int saved=canvas.save();
         canvas.scale(scale,scale);
-        // game_menu.ini [scores] and [star]: top-left image origins, text baselines.
-        canvas.drawBitmap(bag,0,0,paint);
-        number(canvas,money,45,24);
-        canvas.drawBitmap(star,360,0,paint);
-        number(canvas,Integer.toString(progress.starCount()),430-11,24); // One right-aligned digit (0-3).
+        canvas.drawBitmap(art.money,0,0,paint);                     // [scores]
+        text(canvas,money,45,24);
+        canvas.drawBitmap(art.stars,360,0,paint);                   // [star]
+        String stars=Integer.toString(p.starCount());
+        text(canvas,stars,430-art.font.width(stars),24);
+        canvas.drawBitmap(art.menu,686,0,paint);                    // mnGame sprMenu / btnMenu
+        // SexyApp ButtonWidget centres the label in its 98 x 35 box at (706,9).
+        int labelWidth=art.font.width("MENU");
+        text(canvas,"MENU",706+(98-labelWidth)/2,9+(35+art.font.ascent-art.font.ascent/6-1)/2);
+        canvas.restoreToCount(saved);
+
+        saved=canvas.save();
+        canvas.translate(0,height-600*scale);
+        canvas.scale(scale,scale);
+        canvas.drawBitmap(art.livesStrip,0,477,paint);              // [life]
+        text(canvas,"x"+p.lives,75,572);
+        for (int i=0;i<p.health;i++) canvas.drawBitmap(art.heart,132+17*i,561,paint); // [hit]
+        canvas.drawBitmap(art.levelPlate,676,557,paint);            // [level]
+        text(canvas,level,770-art.font.width(level),590);
+        canvas.restoreToCount(saved);
+        if (p.outcome!=NativeLevel.PLAYING) banner(canvas,width,height,scale,p);
+    }
+
+    // Footage 5:16 (800 x 600): headline centred on x 400 with its baseline at 304; the continue line at 326.
+    private void banner(Canvas canvas,int width,int height,float scale,NativeLevel.Progress p) {
+        String headline=p.outcome==NativeLevel.COMPLETE ? COMPLETE : GAME_OVER;
+        float t=Math.min(1f,p.outcomeTicks/(float)ZOOM_TICKS), grow=1+(1-t)*(1-t);
+        int saved=canvas.save();
+        canvas.translate(width/2f,height/2f+4*scale);
+        canvas.scale(scale*grow,scale*grow);
+        paint.setAlpha(Math.round(255*Math.min(1f,2*t)));
+        art.banner.draw(canvas,paint,headline,-art.banner.width(headline)/2,0);
+        paint.setAlpha(255);
+        canvas.restoreToCount(saved);
+        if (t<1) return;
+        saved=canvas.save();
+        canvas.translate(width/2f,height/2f+26*scale);
+        canvas.scale(scale,scale);
+        art.font.draw(canvas,paint,CONTINUE,-art.font.width(CONTINUE)/2,0);
         canvas.restoreToCount(saved);
     }
 }

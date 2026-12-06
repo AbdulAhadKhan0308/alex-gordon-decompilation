@@ -1,0 +1,239 @@
+#include "game.hpp"
+#include <algorithm>
+#include <cmath>
+#include <filesystem>
+#include <fstream>
+#include <iostream>
+#include <iterator>
+#include <stdexcept>
+
+namespace {
+using namespace ag;
+void check(bool ok, const char* message) { if (!ok) throw std::runtime_error(message); }
+
+Turtles synthetic() {
+    Turtles all;
+    auto& c=all.config;
+    for (auto& a : c.idle) a={"idle",7,-25,-78,70};
+    c.move={"move",15,-28,-80,70};
+    c.body={-17,-72,34,72};
+    c.accel=1; c.max_velocity=0.7f; c.damp=0.9f; c.gravity=0.5f; c.idle_damp=0.5f;
+    c.damage=1; c.impulse=3; c.impulse_ticks=24; c.knock_x=8; c.knock_y=8;
+    c.drop_min=5; c.drop_delta=7; c.drop_angle0=0; c.drop_angle1=180;
+    return all;
+}
+Turtle turtle(float x, float low, float high, int facing) {
+    Turtle t{};
+    t.position={x,0}; t.low=low; t.high=high; t.facing=facing;
+    t.state=3; t.idle_time=t.first_idle=2000; t.clip=1;
+    return t;
+}
+PlatformPlayer hero_at(Point p) {
+    PlatformPlayer h;
+    h.body={-20,-130,40,130};
+    for (auto& a : h.animations) a={"hero",4,0,0,10};
+    h.position=p;
+    return h;
+}
+
+void patrol() {
+    std::vector<Segment> floor{{-1000,0,1000,0,2000,3}};
+    auto all=synthetic();
+    all.list={turtle(300,100,300,-1)};
+    float lo=1e9f, hi=-1e9f;
+    int turns=0, facing=-1;
+    for (int i=0;i<3000;++i) {
+        step_turtles(all,floor);
+        const auto& t=all.list[0];
+        lo=std::min(lo,t.position.x); hi=std::max(hi,t.position.x);
+        if (t.facing!=facing) { ++turns; facing=t.facing; }
+        check(std::abs(t.position.y)<0.01f,"turtle left the floor");
+    }
+    check(lo<101 && lo>96 && hi>299 && hi<304 && turns>=3,"turtle must walk between its MAP 54 bounds");
+
+    // A ledge stops the walk before the bound: the floor ends at x=0, the bound is 500 further.
+    std::vector<Segment> ledge{{0,0,400,0,400,3}};
+    all.list={turtle(300,-500,300,-1)};
+    for (int i=0;i<3000;++i) step_turtles(all,ledge);
+    check(std::abs(all.list[0].position.y)<0.01f && all.list[0].position.x>15,"turtle walked off a ledge");
+
+    // A wall turns it as well.
+    std::vector<Segment> walled{{-1000,0,1000,0,2000,3},{150,-100,150,0,100,3}};
+    all.list={turtle(300,-500,300,-1)};
+    for (int i=0;i<3000;++i) step_turtles(all,walled);
+    check(all.list[0].position.x>150+17-1,"turtle passed through a wall");
+}
+
+void contact() {
+    auto all=synthetic();
+    all.list={turtle(0,-100,0,-1)};
+    // Feet inside the top 80% of the turtle (top -72, threshold -14.4): a stomp.
+    auto h=hero_at({0,-40});
+    h.velocity={0,5};
+    auto r=touch_turtles(all,h);
+    check(r.stomped && !r.hurt && r.drops>=5 && r.drops<=11,"stomp must stun the turtle and drop 5-11 items");
+    check(all.list[0].state==16 && h.velocity.y==2 && h.boost_ticks==24 && h.invulnerable==0,"stomp rebound");
+    {
+        auto bounced=h;
+        std::vector<Segment> none;
+        float lowest=bounced.position.y;
+        for (int i=0;i<24;++i) { step_player(bounced,none,0,false); lowest=std::min(lowest,bounced.position.y); }
+        check(lowest<h.position.y-20,"rebound thrust must lift Alex");
+    }
+    check(!touch_turtles(all,h).stomped,"a stunned turtle is harmless");
+    for (int i=0;i<400;++i) step_turtles(all,{});
+    check(!all.list[0].active,"stunned turtle must fall away and deactivate");
+
+    // Feet below the threshold: a side hit from the right pushes Alex right and costs health.
+    all.list={turtle(0,-100,0,-1)};
+    h=hero_at({30,0});
+    r=touch_turtles(all,h);
+    check(r.hurt && !r.stomped && h.velocity.x==8 && h.velocity.y==8 && h.invulnerable==100,"side hit knockback");
+    check(!touch_turtles(all,h).hurt,"invulnerable Alex must ignore a second hit");
+    std::vector<Segment> floor{{-1000,0,1000,0,2000,3}};
+    int hidden=0;
+    for (int i=0;i<100;++i) {
+        step_player(h,floor,0,false);
+        hidden+=!h.visible();
+        if (i<10) check(h.action==Action::hurt,"hit pose must play first");
+    }
+    check(h.invulnerable==0 && h.visible() && hidden>40 && hidden<70,"blinking invulnerability lasts 100 ticks");
+    h.position={-30,0};
+    check(touch_turtles(all,h).hurt && h.velocity.x<-7.9f,"left side hit pushes left");
+}
+
+void shake() {
+    // 200 steps at 2 px, enveloped by sin(left/total): at most 2*sin(1) px, back to rest at the end.
+    FollowCamera cam;
+    cam.shake(200,2);
+    double peak=0;
+    auto still=camera_view(cam,12800,3000,800,600);
+    for (int i=0;i<200;++i) {
+        cam.follow({0,0});
+        peak=std::max({peak,std::abs(cam.shake_x),std::abs(cam.shake_y)});
+    }
+    check(peak>1 && peak<=2*std::sin(1.0)+1e-9,"shake amplitude");
+    auto after=camera_view(cam,12800,3000,800,600);
+    check(cam.shake_x==0 && cam.shake_y==0 && after.x==still.x && after.y==still.y && cam.x==0,"shake ends at rest");
+}
+
+Bytes read(const std::filesystem::path& path) {
+    std::ifstream f(path,std::ios::binary);
+    if (!f) throw std::runtime_error("cannot read "+path.string());
+    return {std::istreambuf_iterator<char>(f),{}};
+}
+
+void installed(const std::filesystem::path& data) {
+    auto bytes=read(data/"maps"/"map1-1.map");
+    auto map=read_map(bytes);
+    auto lines=read_wrf(read(data/"maps"/"map1-1.wrf"));
+    auto turtles=read_turtles(bytes,map,read(data/"objects"/"turtle"/"turtle.ini"));
+    check(turtles.list.size()==5,"level one has five turtles");
+    const auto& first=turtles.list[0];
+    check(first.position.x==-3865 && first.position.y==-162 && first.low==-4065 && first.high==-3865 && first.facing==-1,
+          "MAP 54 = -200 patrols left of the anchor");
+    const auto& last=turtles.list[4];
+    check(last.position.x==4531 && last.low==4531 && last.high==4631 && last.facing==1,"positive range patrols right");
+    check(turtles.config.impulse_ticks==24 && turtles.config.move.frames==15 && turtles.config.body.h==72,"turtle.ini");
+    check(turtle_sprite_keys(turtles).size()==5,"turtle sprite keys");
+    for (int i=0;i<1000;++i) step_turtles(turtles,lines);
+    for (const auto& t : turtles.list)
+        check(t.active && t.position.x>=t.low-3 && t.position.x<=t.high+3,"installed turtle left its patrol");
+
+    // Coins thrown by a stomp land on the floor and count toward money only.
+    auto loot=read_collectibles(bytes,map,read(data/"objects"/"bonus"/"bonus.ini"));
+    auto placed=loot.items.size();
+    std::uint32_t rng=1;
+    loot.drop({5800,-120},8,0,180,rng);
+    check(loot.items.size()==placed+8,"eight coins dropped");
+    for (int i=0;i<400;++i) loot.step_loose(lines);
+    for (auto i=placed;i<loot.items.size();++i) {
+        const auto& c=loot.items[i];
+        check(std::abs(c.y+c.body.y+c.body.h-(-33))<1 && std::abs(c.vx)<0.05f && std::abs(c.x-5800)<300,
+              "dropped coin must rest on the floor near the stomp");
+    }
+    auto coins=loot.coins, score=loot.score;
+    for (auto i=placed;i<loot.items.size();++i) {
+        const auto& c=loot.items[i];
+        loot.collect({int(c.x)-1,int(c.y)-1,2,2});
+    }
+    check(loot.coins==coins && loot.score>=score+80,"dropped coins add money, not the placed-coin tally");
+
+    auto exit=read_exit(bytes,map,read(data/"objects"/"entrance"/"entrance.ini"));
+    check(exit.present && exit.door.x==5696 && exit.door.y==-520 && exit.door.w==576 && exit.door.h==494,"door quad");
+    check(exit.has_flag && exit.pole.x==6208 && exit.pole.y==-280 && exit.flag.frames==16 && exit.flag.duration_ticks==70,
+          "flagstick and [flag]");
+    check(exit.radius==8 && exit.eye0.x==285 && exit.eye1.x==357 && exit_sprite_keys(exit).size()==17,"entrance.ini");
+    Image art(576,494);
+    apply_mask(art,read(data/"objects"/"entrance"/"_door.tga"));
+    use_door_art(exit,art);
+    check(exit.cells_total==785 && exit.cells_left==785,"the door's 32 x 32 grid has 785 solid cells (0x460b00)");
+
+    auto cat=read(data/"objects"/"hero"/"cat.ini");
+    auto hero=platform_player(standing_player(read_player_spawn(bytes,map),lines,cat),cat);
+    respawn_player(hero,{5600,-33});
+    step_exit(exit,hero);
+    check(std::abs(std::hypot(exit.look.x,exit.look.y)-8)<0.01f && exit.look.x<0,"pupils lean toward Alex");
+    int ticks=0, trigger=-1, broken=-1, gate=-1;
+    std::size_t rocks=0, rays=0;
+    float stop=0;
+    while (!exit.complete && ticks<2000) {
+        step_player(hero,lines,1,false);
+        step_exit(exit,hero);
+        ++ticks;
+        if (trigger<0 && exit.state==1) { trigger=ticks; stop=hero.position.x; check(hero.winning,"contact starts the win"); }
+        if (broken<0 && exit.state==2) broken=ticks;
+        if (gate<0 && exit.state==3) gate=ticks;
+        if (exit.state==2) {
+            rocks=std::max(rocks,exit.level.live.size());
+            rays=std::max(rays,exit.own.live.size());
+        }
+    }
+    check(trigger>0 && stop+20>=5984 && stop+20<5984+10,"flag starts when Alex reaches the door's centre line");
+    check(broken-trigger==100,"the flag rises for 1 s before the door breaks");
+    check(gate-broken==182,"785 cells at five per tick plus a 250 ms fade: the gate appears 182 ticks later");
+    check(rocks>500 && rays>100,"each released cell sends out rock, dust and spark particles and a light ray");
+    check(exit.complete && hero.action==Action::win && hero.finished && hero_opacity(exit)==0,"wave, fade and complete");
+    check(hero.position.x-stop<40,"input is locked during the exit");
+
+    // Four side hits empty the hearts; after [die] Alex loses a life and restarts with four hearts.
+    auto game=open_game(bytes,map,lines,{cat,read(data/"objects"/"bonus"/"bonus.ini"),
+        read(data/"objects"/"checkpoint"/"checkpoint.ini"),read(data/"objects"/"turtle"/"turtle.ini"),
+        read(data/"objects"/"entrance"/"entrance.ini")});
+    auto keys=game_sprite_keys(game);
+    for (const char* k : {"objects/turtle/run","objects/entrance/door_eyes","objects/entrance/blink","fx/water_caustics2",
+                          "objects/bonus/coin_big","objects/hero/normal/victory","objects/hero/normal/death"})
+        check(std::find(keys.begin(),keys.end(),k)!=keys.end(),"Play sprite key missing");
+    for (int life=3; life>0; --life) {
+        int guard=0, lost=0;
+        while (game.lives==life && guard++<3000) {
+            if (!game.hero.dying && game.hero.invulnerable==0) {
+                const auto& t=game.turtles.list[1];
+                respawn_player(game.hero,{t.position.x+30,t.position.y});
+            }
+            int before=game.health;
+            step_game(game,0,false);
+            if (game.lives==life) lost+=before-game.health;
+        }
+        check(lost==4 && game.lives==life-1,"each life must take four turtle hits");
+        if (life>1)
+            check(game.health==4 && !game.hero.dying && game.hero.position.x==-5831 && game.outcome==Game::playing,
+                  "a lost life respawns at the start with four hearts");
+    }
+    check(game.outcome==Game::game_over && game.lives==0,"the third lost life ends the game");
+    auto still=game.hero.position;
+    step_game(game,1,true);
+    check(game.hero.position.x==still.x && game.outcome_ticks==1,"input is ignored after game over");
+}
+}
+
+int main(int argc,char** argv) {
+    try {
+        patrol();
+        contact();
+        shake();
+        if (argc==2) installed(argv[1]);
+        else if (argc!=1) throw std::runtime_error("usage: actors_test [GAME_DATA_DIRECTORY]");
+        std::cout<<"Turtle patrol, stomp, side hit, coin drop and level exit checks passed\n";
+    } catch (const std::exception& e) { std::cerr<<e.what()<<'\n'; return 1; }
+}

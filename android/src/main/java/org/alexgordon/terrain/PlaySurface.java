@@ -21,7 +21,7 @@ final class PlaySurface extends View {
     private final Paint paint = new Paint();
     private final Rect screen = new Rect();
     private final Runnable pump = this::pump;
-    private boolean running, busy, closed, left, right, jump, respawn;
+    private boolean running, busy, closed, left, right, jump, respawn, restart;
     private long clock;
     private NativeLevel.Progress progress;
     private Bitmap frame;
@@ -33,13 +33,21 @@ final class PlaySurface extends View {
         this.errors=errors; this.hud=hud; this.reportProgress=reportProgress;
         paint.setFilterBitmap(false);
         setContentDescription("Playable level 1");
+        // Port choice: after LEVEL COMPLETE! or GAME OVER! a tap replays the level (no stats dialog yet).
+        setOnClickListener(v -> { if (finished()) restart=true; });
     }
+
+    private boolean finished() { return progress!=null && progress.outcome!=NativeLevel.PLAYING; }
 
     void holdLeft(boolean held) { left=held; }
     void holdRight(boolean held) { right=held; }
-    void jump() { if (running) jump=true; }
+    void jump() {
+        if (!running) return;
+        if (finished()) restart=true;
+        else jump=true;
+    }
     void requestRespawn() {
-        if (running) {
+        if (running && !finished()) {
             left=right=jump=false;
             respawn=true;
         }
@@ -52,7 +60,7 @@ final class PlaySurface extends View {
         postOnAnimation(pump);
     }
     void pauseGame() {
-        running=left=right=jump=respawn=false;
+        running=left=right=jump=respawn=restart=false;
         removeCallbacks(pump);
     }
     void close() { closed=true; pauseGame(); }
@@ -66,18 +74,19 @@ final class PlaySurface extends View {
         // Drop long stalls rather than injecting seconds of buffered movement after a pause.
         long elapsed=Math.min(120,now-clock);
         int ticks=(int)(elapsed/10);
-        if (ticks==0 && frame!=null && !respawn) { postOnAnimation(pump); return; }
+        if (ticks==0 && frame!=null && !respawn && !restart) { postOnAnimation(pump); return; }
         clock=now-elapsed%10;
         final boolean pressed=ticks>0 && jump;
         if (ticks>0) jump=false;
         int direction=(right?1:0)-(left?1:0);
-        final boolean retry=respawn;
-        respawn=false;
+        final boolean retry=respawn, replay=restart;
+        respawn=restart=false;
         busy=true;
         worker.execute(() -> {
             try {
-                if (retry) level.respawn();
-                level.advance(retry ? 0 : ticks,direction,!retry && pressed);
+                if (replay) level.restart();
+                else if (retry) level.respawn();
+                level.advance(retry || replay ? 0 : ticks,direction,!retry && !replay && pressed);
                 NativeLevel.Progress nextProgress=level.progress();
                 int[] origin=level.cameraView(w,h);
                 int[] pixels=level.render(origin[0],origin[1],w,h);
@@ -87,12 +96,18 @@ final class PlaySurface extends View {
                     if (closed) return;
                     frame=next;
                     invalidate();
-                    if (progress==null || progress.score!=nextProgress.score || progress.coins!=nextProgress.coins ||
-                            progress.starMask!=nextProgress.starMask || progress.checkpoint!=nextProgress.checkpoint) {
-                        progress=nextProgress;
+                    boolean changed=progress==null || progress.score!=nextProgress.score || progress.coins!=nextProgress.coins ||
+                            progress.starMask!=nextProgress.starMask || progress.checkpoint!=nextProgress.checkpoint ||
+                            progress.lives!=nextProgress.lives || progress.health!=nextProgress.health ||
+                            progress.outcome!=nextProgress.outcome;
+                    progress=nextProgress;
+                    if (changed) {
                         reportProgress.accept(progress);
+                        String state=progress.outcome==NativeLevel.COMPLETE ? " Level complete. Tap to play again." :
+                                progress.outcome==NativeLevel.GAME_OVER ? " Game over. Tap to play again." : "";
                         setContentDescription("Playable level 1. Money "+progress.score+". Coins "+progress.coins+
-                                " of "+progress.totalCoins+". Stars "+progress.starCount()+" of "+Integer.bitCount(progress.starSlots));
+                                " of "+progress.totalCoins+". Stars "+progress.starCount()+" of "+Integer.bitCount(progress.starSlots)+
+                                ". Lives "+progress.lives+". Hearts "+progress.health+"."+state);
                     }
                     if (running) postOnAnimation(pump);
                 });
@@ -110,7 +125,7 @@ final class PlaySurface extends View {
         if (frame!=null) {
             screen.set(0,0,getWidth(),getHeight());
             canvas.drawBitmap(frame,null,screen,paint);
-            if (progress!=null) hud.draw(canvas,getWidth(),progress);
+            if (progress!=null) hud.draw(canvas,getWidth(),getHeight(),progress);
         }
     }
 }

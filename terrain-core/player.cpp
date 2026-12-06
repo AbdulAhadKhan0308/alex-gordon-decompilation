@@ -9,7 +9,7 @@
 namespace ag {
 namespace {
 detail::AnimationIni hero_config(const Bytes& ini) {
-    return {ini, "hero", {"stand","default","run","jump_up","jump_down"}};
+    return {ini, "hero", {"stand","default","run","jump_up","jump_down","damage","die","win"}};
 }
 }
 
@@ -51,7 +51,7 @@ PlatformPlayer platform_player(const StandingPlayer& start, const Bytes& ini) {
     p.position=start.rest;
     p.body={cfg.integer("bbx"),cfg.integer("bby"),cfg.integer("bbxs"),cfg.integer("bbys")};
     int i=0;
-    for (auto section : {"stand","run","jump_up","jump_down"}) {
+    for (auto section : {"stand","run","jump_up","jump_down","damage","die","win"}) {
         auto& a=p.animations[i++];
         a={sprite_key(cfg.value("name",section)),cfg.integer("frames",section),cfg.integer("sprx",section),
            cfg.integer("spry",section),cfg.integer("time",section)/10};
@@ -65,9 +65,31 @@ void respawn_player(PlatformPlayer& p, Point anchor) {
     p.position=anchor;
     p.velocity={};
     p.direction=p.jump_ticks=p.phase=0;
+    p.boost_ticks=p.boost_total=0;
+    p.boost_power=0;
+    p.invulnerable=p.blink=p.hurt_ticks=0;
+    p.dying=p.winning=p.cheering=p.finished=false;
     p.face_left=false;
     // Restore the saved world anchor, then let WRF contact resolve support on the next tick.
     p.grounded=false;
     p.action=Action::stand;
+}
+
+bool hit_player(PlatformPlayer& p, Point knockback) {
+    if (p.invulnerable>0 || p.dying || p.winning) return false;
+    p.velocity.x+=knockback.x;
+    p.velocity.y+=knockback.y;
+    p.invulnerable=100;
+    p.blink=5;
+    p.hurt_ticks=p.animations[unsigned(Action::hurt)].duration_ticks;
+    return true;
+}
+
+void bounce_player(PlatformPlayer& p, float impulse, int ticks) {
+    p.velocity.y-=impulse;
+    p.boost_ticks=p.boost_total=std::max(ticks,0);
+    p.boost_power=impulse;
+    p.jump_ticks=0;
+    p.grounded=false;
 }
 }

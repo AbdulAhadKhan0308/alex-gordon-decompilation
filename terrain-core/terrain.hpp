@@ -37,9 +37,18 @@ struct Image {
     Image(int width, int height);
 };
 void apply_mask(Image& color, const Bytes& tga);
+// Uncompressed colour-mapped (8-bit index), true-colour (24/32-bit) or grayscale TGA. Grayscale becomes opaque gray.
+Image decode_tga(const Bytes& tga);
 Rect bounds(const std::vector<Tile>& tiles);
-using LoadSprite = std::function<Image(const std::string& key)>;
+// Returns a reference that stays valid while the caller's sprite store is unchanged.
+using LoadSprite = std::function<const Image&(const std::string& key)>;
 Image render(const std::vector<Tile>& tiles, Rect viewport, const LoadSprite& load);
+void draw_tiles(Image& target, Rect viewport, const std::vector<Tile>& tiles, const LoadSprite& load);
+// Draws one quad whose `edge` (0 top, 1 right, 2 bottom, 3 left, after the definition's flips) is
+// displaced by `shift` in the sprite's local frame before rotation, as Game.exe's cSkewTile does.
+struct Shift { float x{}, y{}; };
+void draw_shaped(Image& target, Rect viewport, const Tile& tile, const Image& texture, Shift shift, int edge);
 // Alpha-blend the target-sized region of source starting at (source_x, source_y) over target.
 void composite(Image& target, const Image& source, int source_x, int source_y);
+void blend_over(Pixel& dst, Pixel src);
 }

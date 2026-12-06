@@ -1,6 +1,8 @@
 #include "scenery.hpp"
 #include "camera.hpp"
 
+#include <algorithm>
+#include <cmath>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -22,6 +24,7 @@ Tile quad(float x, float y, float w, float h, float angle=0) {
     t.diffuse.fill({255,255,255,255});
     return t;
 }
+SceneryQuad still(float x, float y, float w, float h) { SceneryQuad q; q.tile=quad(x,y,w,h); return q; }
 
 void synthetic() {
     Rect camera{100,200,800,600};
@@ -33,19 +36,40 @@ void synthetic() {
     Image strip(2,1);
     strip.pixels[0]={200,0,0,255};
     strip.pixels[1]={0,0,200,255};
-    auto out=render({quad(0,0,2,1,90)},{-2,-2,4,4},[&](const std::string&) { return strip; });
+    auto out=render({quad(0,0,2,1,90)},{-2,-2,4,4},[&](const std::string&) -> const Image& { return strip; });
     check(out.pixels[1*4+2].r==200 && out.pixels[0*4+2].b==200, "rotated texel order, pivot or direction");
     check(out.pixels[2*4+2].a==0 && out.pixels[2*4+3].a==0 && out.pixels[2*4+1].a==0, "unrotated or clockwise position drawn");
 
+    // Shifting only the top edge shears the quad: the bottom row stays, the top row moves.
+    Image column(1,2), sheared(4,2);
+    column.pixels[0]={200,0,0,255};
+    column.pixels[1]={0,200,0,255};
+    draw_shaped(sheared,{0,0,4,2},quad(0,0,1,2),column,{2,0},0);
+    check(sheared.pixels[1*4+0].g==200 && sheared.pixels[0*4+1].r==200 && sheared.pixels[0*4+0].a==0,
+          "top-edge sway must move the top row and keep the bottom row");
+    Tile flipped=quad(0,0,1,2);
+    flipped.flip_y=true;
+    Image swapped(4,2);
+    draw_shaped(swapped,{0,0,4,2},flipped,column,{2,0},0);
+    check(swapped.pixels[0*4+0].g==200 && swapped.pixels[1*4+1].a!=0 && swapped.pixels[1*4+0].a==0,
+          "a vertically flipped definition must move its bottom edge instead");
+
     std::vector<SceneryLayer> layers(5);
-    layers[0]={"sky",0.2f,0.2f,false,{quad(0,0,1,1)}};
+    layers[0]={"sky",0.2f,0.2f,false,{still(0,0,1,1)}};
     layers[1]={"empty",0.5f,0.5f,false,{}};
-    layers[2]={"back",0.2f,0.2f,false,{quad(1,0,1,1)}};
+    layers[2]={"back",0.2f,0.2f,false,{still(1,0,1,1)}};
     layers[3]={"player",1,1,false,{}};
-    layers[4]={"front",1.4f,1.4f,false,{quad(0,0,1,1)}};
+    layers[4]={"front",1.4f,1.4f,false,{still(0,0,1,1)}};
+    SceneryQuad bush=still(5,5,1,1);
+    bush.type=204;
+    layers[2].quads.push_back(bush);
+    layers[2].quads.push_back(still(6,5,1,1));
     auto scenery=split_scenery(layers,"player");
-    check(scenery.back.size()==1 && scenery.back[0].quads.size()==2 && scenery.front.size()==1,
+    check(scenery.back.size()==1 && scenery.front.size()==1 && scenery.back[0].layers.size()==2,
           "same-factor layers must merge, and the actor layer must split back from front");
+    const auto& segments=scenery.back[0].segments;
+    check(segments.size()==3 && segments[0].tiles.size()==2 && segments[1].animated.size()==1 && segments[2].tiles.size()==1,
+          "animated quads must split static runs while keeping draw order");
     rejects([&]{ split_scenery(layers,"hero"); }, "missing actor layer accepted");
 
     Image base(2,1), top(4,3);
@@ -58,14 +82,64 @@ void synthetic() {
     int loads=0;
     Image solid(1,1);
     solid.pixels[0]={10,20,30,255};
-    auto counted=[&](const std::string&) { ++loads; return solid; };
-    std::vector<SceneryGroup> groups{{1,1,{quad(-10,-10,400,40)},{},{}}};
+    auto counted=[&](const std::string&) -> const Image& { ++loads; return solid; };
+    std::vector<SceneryGroup> groups(1,{1,1,{"tiles"},{}});
+    groups[0].segments.emplace_back();
+    groups[0].segments[0].tiles.assign(8,quad(-10,-10,400,40));
+    groups[0].segments[0].cache=true;
     Image frame(4,4);
     draw_scenery(frame,{0,0,4,4},groups,counted);
+    int first=loads;
     draw_scenery(frame,{30,0,4,4},groups,counted);
-    check(loads==1 && frame.pixels[0].g==20, "moving inside the cached margin must not re-render");
+    check(first>0 && loads==first && frame.pixels[0].g==20, "moving inside the cached margin must not re-render");
     draw_scenery(frame,{100,0,4,4},groups,counted);
-    check(loads==2, "leaving the cached margin must re-render the group");
+    check(loads>first, "leaving the cached margin must re-render the group");
+
+    // Sway: one full cycle every 2P ms; the spring pushes a bush away from the hero and settles back.
+    Scenery world;
+    world.map_w=12800; world.map_h=3000;
+    world.back.push_back({1,1,{"decor"},{}});
+    world.back[0].segments.emplace_back();
+    SceneryQuad grass=still(0,0,10,10);
+    grass.type=204;
+    grass.sway={0,0,0,0,0,20,5,0.5f,0.5f,0.1f,0.01f,0.92f};
+    world.back[0].segments[0].animated.push_back(grass);
+    HeroContact hero{true,{-30,0,40,10},2,0};
+    for (int i=0;i<40;++i) step_scenery(world,hero);
+    auto& pushed=world.back[0].segments[0].animated[0].sway;
+    check(pushed.sx>0.5f && pushed.sx<=20, "a hero on the left must push the bush to the right");
+    for (int i=0;i<2000;++i) step_scenery(world,{});
+    check(std::abs(pushed.sx)<0.05f && std::abs(pushed.vx)<0.01f, "the spring must settle once the hero leaves");
+
+    // Clouds drift by MAP 124/100 per tick and wrap past the farthest reachable view.
+    Scenery sky;
+    sky.map_w=12800; sky.map_h=3000;
+    sky.back.push_back({0.27f,0.27f,{"cloud2"},{}});
+    sky.back[0].segments.emplace_back();
+    SceneryQuad cloud=still(2000,0,100,50);
+    cloud.type=213;
+    cloud.drift_x=0.2f;
+    sky.back[0].segments[0].animated.push_back(cloud);
+    step_scenery(sky,{});
+    check(std::abs(sky.back[0].segments[0].animated[0].tile.x-2000.2f)<1e-3, "cloud drift per tick");
+    for (int i=0;i<200;++i) step_scenery(sky,{});
+    float wrapped=sky.back[0].segments[0].animated[0].tile.x;
+    check(wrapped<-2000 && wrapped>-2200, "cloud must wrap to the left edge at (6400-400)*0.27+400");
+
+    // Caustics multiply the scene by 2 x texture x tint / 255^2, and leave empty pixels empty.
+    Image water(1,1), scene(2,1);
+    water.pixels[0]={160,128,255,255};
+    scene.pixels[0]={100,100,200,255};
+    SceneryQuad light=still(-1,0,800,600);
+    light.type=1127;
+    light.caustic={15000,150,0.7f,0.5f};
+    light.tile.diffuse.fill({255,255,255,255});
+    std::vector<SceneryGroup> lit(1,{0,1,{"caustic1"},{}});
+    lit[0].segments.emplace_back();
+    lit[0].segments[0].animated.push_back(light);
+    draw_scenery(scene,{-1,0,2,1},lit,[&](const std::string&) -> const Image& { return water; });
+    check(scene.pixels[0].r==125 && scene.pixels[0].g==100 && scene.pixels[0].b==255 && scene.pixels[1].a==0,
+          "modulate-2x caustic blend");
 
     FollowCamera cam;
     cam.snap({0,0});
@@ -77,10 +151,10 @@ void synthetic() {
     check(cam.y==-120, "a vertical gap beyond 160 jumps to 80");
     cam.follow({-1000,-120});
     check(cam.x==-870, "a horizontal gap beyond 130 jumps to 130");
-    PlatformPlayer hero{};
-    hero.position={10,-33};
-    hero.body={-20,-130,40,130};
-    auto t=camera_target(hero);
+    PlatformPlayer player{};
+    player.position={10,-33};
+    player.body={-20,-130,40,130};
+    auto t=camera_target(player);
     check(t.x==10 && t.y==-98, "camera targets the body centre");
     cam.snap({6400,-2000});
     auto v=camera_view(cam,12800,3000,800,600);
@@ -103,17 +177,34 @@ void installed(const std::filesystem::path& data) {
         throw std::runtime_error(std::string("missing layer ")+name);
     };
     const auto& sky=find("sky");
-    check(sky.scroll_x==0.2f && sky.scroll_y==0.2f && sky.quads.size()==10 && sky.quads[0].sprite.rfind("design1/water/",0)==0,
+    check(sky.scroll_x==0.2f && sky.scroll_y==0.2f && sky.quads.size()==10 && sky.quads[0].tile.sprite.rfind("design1/water/",0)==0,
           "sky backdrop factors or quads");
     const auto& water=find("water");
-    check(water.scroll_x==0 && water.scroll_y==0.2f && water.flag46 && water.quads.size()==1, "screen-wide water strip");
+    check(water.scroll_x==0 && water.scroll_y==0.2f && water.flag46 && water.quads.size()==1 &&
+          water.quads[0].type==201 && water.quads[0].wave.near_factor==1, "sea plane and its near factor");
     check(find("front").scroll_x==1.4f && find("front2").scroll_y==1.6f, "foreground palm factors");
     check(find("tiles").quads.size()==2418 && find("tiles_border").quads.size()==444, "terrain layers kept in place");
-    check(find("decor_back1").quads.size()==128 && find("cloud2").quads.size()==6, "bush and cloud scenery");
+    check(find("decor_back1").quads.size()==129 && find("cloud2").quads.size()==6, "bush and cloud scenery");
+    auto holds=[&](const char* name, unsigned type) {
+        const auto& qs=find(name).quads;
+        return std::count_if(qs.begin(),qs.end(),[&](const SceneryQuad& q){ return q.type==type && q.animated(); })==1;
+    };
+    check(holds("decor_back1",1105) && holds("decor_front3",1106), "exit door and flagstick keep their layer slots");
     unsigned tilted=0;
-    for (const auto& q : find("arrow").quads) tilted+=q.angle!=0;
+    for (const auto& q : find("arrow").quads) tilted+=q.tile.angle!=0;
     check(tilted==5, "rotated sign arrows (four at +45, one at -45)");
-    auto scenery=split_scenery(std::move(layers),"player");
+    unsigned bushes=0, springy=0;
+    for (const auto& l : layers) for (const auto& q : l.quads) if (q.type==204) {
+        ++bushes;
+        springy+=q.sway.max_x!=0 || q.sway.max_y!=0;
+    }
+    check(bushes==148 && springy>0 && springy<148, "all 148 swaying bushes, some of them springy");
+    const auto& cloud=find("cloud2").quads[0];
+    check(cloud.type==213 && std::abs(cloud.drift_x-0.2f)<1e-6, "cloud2 drifts 20 units per second");
+    const auto& caustic=find("caustic1").quads;
+    check(caustic.size()==2 && caustic[0].type==1127 && caustic[0].tile.sprite=="fx/water_caustics2" &&
+          caustic[0].caustic.period==15000 && caustic[0].caustic.radius==150, "caustic settings");
+    auto scenery=split_scenery(std::move(layers),"player",map.width,map.height);
     check(scenery.back.size()==9 && scenery.front.size()==4, "level-one scroll groups");
     check(scenery.back.front().scroll_x==0.2f && scenery.front.back().scroll_x==1.6f, "backdrop first, nearest palms last");
 
@@ -128,7 +219,7 @@ int main(int argc, char** argv) {
         synthetic();
         if (argc==2) installed(argv[1]);
         else if (argc!=1) throw std::runtime_error("usage: scenery_test [GAME_DATA_DIRECTORY]");
-        std::cout<<"Scenery parallax, rotation, grouping and caching checks passed\n";
+        std::cout<<"Scenery parallax, rotation, sway, drift, caustic, grouping and caching checks passed\n";
     } catch (const std::exception& e) {
         std::cerr<<e.what()<<'\n';
         return 1;

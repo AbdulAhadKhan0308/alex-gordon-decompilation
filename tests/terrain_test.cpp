@@ -36,7 +36,7 @@ int main() {
     auto adjacent=tile; adjacent.x+=2;
     auto view=bounds({tile,adjacent});
     check(view.x==-10 && view.y==4 && view.w==4 && view.h==2);
-    auto out=render({tile,adjacent},view,[&](const std::string&){ return color; });
+    auto out=render({tile,adjacent},view,[&](const std::string&) -> const Image& { return color; });
     check(out.pixels[0].a==65 && out.pixels[1].a==0 && out.pixels[2].a==65 &&
           out.pixels[4].a==255 && out.pixels[5].a==127 && out.pixels[0].r==120);
     mask.pop_back();

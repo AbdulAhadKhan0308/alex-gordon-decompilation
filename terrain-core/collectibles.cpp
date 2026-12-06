@@ -86,13 +86,48 @@ LevelCollectibles read_collectibles(const Bytes& bytes, const Map& map, const By
         c.x = p->x;
         c.y = p->y;
     });
+    level.drop_styles={prototype(config,"coin_small"),prototype(config,"coin_big")};
     return level;
+}
+
+void LevelCollectibles::drop(Point at, int count, int a0, int a1, std::uint32_t& rng) {
+    if (drop_styles.size()!=2) throw std::runtime_error("collectible drop styles not loaded");
+    auto rand15=[&]{ rng=rng*214013u+2531011u; return int((rng>>16)&0x7fff); };
+    constexpr double pi=3.14159265358979323846;
+    for (int i=0;i<count;++i) {
+        // turtle.ini mix per 1000: life 5, armor 20, coin_big 100, coin_small the rest.
+        // Port choice: life and armor become small coins until those pickups exist.
+        Collectible c=drop_styles[rand15()%1000<100 ? 1 : 0];
+        double angle=(a0+(a1-a0)*(rand15()/32768.0))*pi/180;
+        // Port inference from footage 3:34: coins peak 100-150 px up and land within about 150 px.
+        double speed=9+4*(rand15()/32768.0);
+        c.instance=~0u;
+        c.x=at.x;
+        c.y=at.y;
+        c.vx=float(std::cos(angle)*speed);
+        c.vy=float(-std::sin(angle)*speed);
+        c.loose=true;
+        items.push_back(c);
+    }
+}
+
+void LevelCollectibles::step_loose(const std::vector<Segment>& lines) {
+    for (auto& c : items) {
+        if (!c.loose || c.collected) continue;
+        ++c.age;
+        c.vy+=0.5f;
+        Point at{c.x,c.y}, v{c.vx*0.95f,c.vy};
+        if (move_body(at,v,c.body,lines)) v.x*=0.8f;
+        c.x=at.x; c.y=at.y; c.vx=v.x; c.vy=v.y;
+    }
 }
 
 void LevelCollectibles::collect(Rect p) {
     if (p.w < 0 || p.h < 0) throw std::runtime_error("negative player contact box");
     if (p.w == 0 || p.h == 0) return;
     for (auto& c : items) {
+        // Port choice: a short delay so a burst is visible before Alex, standing on the spot, sweeps it up.
+        if (c.loose && c.age<25) continue;
         double x = double(c.x) + c.body.x, y = double(c.y) + c.body.y;
         if (c.collected || x >= double(p.x)+p.w || y >= double(p.y)+p.h ||
             x+c.body.w <= p.x || y+c.body.h <= p.y) continue;
@@ -100,7 +135,7 @@ void LevelCollectibles::collect(Rect p) {
         // 0x410980 increments the placed-bonus count and adds its unsigned INI score.
         c.collected = true;
         if (c.star_bit) stars |= c.star_bit;
-        else ++coins;
+        else if (!c.loose) ++coins;
         score += c.score;
     }
 }

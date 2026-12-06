@@ -4,6 +4,7 @@
 #include <gdiplus.h>
 #include "player.hpp"
 #include "scenery.hpp"
+#include "game.hpp"
 
 #include <algorithm>
 #include <charconv>
@@ -44,24 +45,61 @@ struct Imaging {
     ~Imaging() { gd::GdiplusShutdown(token); }
 };
 
-Image sprite(const fs::path& data, const std::string& key, bool mask_required=false) {
-    fs::path stem = data / fs::path(key);
-    fs::path jpg = stem; jpg += ".jpg";
-    gd::Bitmap bmp(jpg.c_str());
-    check(bmp.GetLastStatus(),"decoding "+jpg.string());
+Image decode_image(const fs::path& file) {
+    gd::Bitmap bmp(file.c_str());
+    check(bmp.GetLastStatus(),"decoding "+file.string());
     Image img(static_cast<int>(bmp.GetWidth()),static_cast<int>(bmp.GetHeight()));
     gd::Rect rect(0,0,img.w,img.h);
     gd::BitmapData bits{};
-    check(bmp.LockBits(&rect,gd::ImageLockModeRead,PixelFormat32bppARGB,&bits),"reading "+jpg.string());
+    check(bmp.LockBits(&rect,gd::ImageLockModeRead,PixelFormat32bppARGB,&bits),"reading "+file.string());
     for (int y=0; y<img.h; ++y) {
         auto row=static_cast<const BYTE*>(bits.Scan0)+std::ptrdiff_t(y)*bits.Stride;
-        for (int x=0; x<img.w; ++x) img.pixels[std::size_t(y)*img.w+x]={row[4*x+2],row[4*x+1],row[4*x],255};
+        for (int x=0; x<img.w; ++x) img.pixels[std::size_t(y)*img.w+x]={row[4*x+2],row[4*x+1],row[4*x],row[4*x+3]};
     }
-    check(bmp.UnlockBits(&bits),"unlocking "+jpg.string());
+    check(bmp.UnlockBits(&bits),"unlocking "+file.string());
+    return img;
+}
+
+Image sprite(const fs::path& data, const std::string& key, bool mask_required=false) {
+    fs::path stem = data / fs::path(key);
+    fs::path jpg = stem, gif = stem;
+    jpg += ".jpg";
+    gif += ".gif";
     auto mask=stem.parent_path()/("_"+stem.filename().string()+".tga");
+    if (fs::exists(jpg)) {
+        auto img=decode_image(jpg);
+        for (auto& p : img.pixels) p.a=255;
+        if (mask_required || fs::exists(mask)) apply_mask(img,read(mask));
+        return img;
+    }
+    if (fs::exists(gif)) {
+        // Effect sprites (rock chips, dust, rays) are GIFs; a grayscale `_name.gif` holds the alpha.
+        auto img=decode_image(gif);
+        auto gif_mask=stem.parent_path()/("_"+stem.filename().string()+".gif");
+        if (fs::exists(gif_mask)) {
+            auto alpha=decode_image(gif_mask);
+            if (alpha.w!=img.w || alpha.h!=img.h) throw std::runtime_error("GIF mask size differs: "+gif_mask.string());
+            for (std::size_t i=0; i<img.pixels.size(); ++i) img.pixels[i].a=alpha.pixels[i].r;
+        }
+        return img;
+    }
+    // A few effects ship as a single TGA, such as the water caustics and the exit door's eyes.
+    fs::path tga=stem; tga+=".tga";
+    auto img=decode_tga(read(tga));
     if (mask_required || fs::exists(mask)) apply_mask(img,read(mask));
     return img;
 }
+
+// Decodes each sprite once and hands out stable references, as LoadSprite requires.
+struct SpriteStore {
+    fs::path data;
+    std::map<std::string,Image> decoded;
+    const Image& operator()(const std::string& key) {
+        auto it=decoded.find(key);
+        if (it==decoded.end()) it=decoded.emplace(key,sprite(data,key)).first;
+        return it->second;
+    }
+};
 
 void save_png(Image img, const fs::path& path) {
     static_assert(sizeof(Pixel)==4);
@@ -129,28 +167,64 @@ int main(int argc, char** argv) {
                                         read(fs::path(argv[2])/"objects"/"hero"/"cat.ini"));
             int w=argc==9 ? integer(argv[7]) : 800, h=argc==9 ? integer(argv[8]) : 600;
             Rect camera{integer(argv[5])-w/2,integer(argv[6])-h/2,w,h};
-            auto scenery=split_scenery(read_scenery_layers(bytes,map),"player");
+            auto scenery=split_scenery(read_scenery_layers(bytes,map),"player",map.width,map.height);
             Imaging imaging;
-            std::map<std::string,Image> decoded;
-            auto load=[&](const std::string& key) {
-                auto it=decoded.find(key);
-                if (it==decoded.end()) it=decoded.emplace(key,sprite(argv[2],key)).first;
-                return it->second;
-            };
+            SpriteStore store{argv[2],{}};
+            LoadSprite load=std::ref(store);
             Image img(w,h);
             draw_scenery(img,camera,scenery.back,load);
             draw_standing_player(img,camera,player,sprite(argv[2],player.sprite,true));
             draw_scenery(img,camera,scenery.front,load);
             save_png(std::move(img),output);
             std::cout<<scenery.back.size()<<" background and "<<scenery.front.size()<<" foreground scroll groups; "
-                     <<decoded.size()<<" sprite keys; camera "<<camera.x<<","<<camera.y<<" "<<w<<"x"<<h<<" -> "<<output.string()<<"\n";
+                     <<store.decoded.size()<<" sprite keys; camera "<<camera.x<<","<<camera.y<<" "<<w<<"x"<<h<<" -> "<<output.string()<<"\n";
+            return 0;
+        }
+        if (argc==4 && std::string(argv[1])=="play") {
+            // stdin: "TICKS DIRECTION JUMP" advances; "at X Y" moves Alex; "shot OUT.png" saves the 800x600 camera view.
+            fs::path data=argv[2], file=argv[3];
+            auto bytes=read(file); auto map=read_map(bytes);
+            auto lines=read_wrf(read(fs::path(file).replace_extension(".wrf")));
+            auto obj=data/"objects";
+            auto game=open_game(bytes,map,std::move(lines),{read(obj/"hero"/"cat.ini"),read(obj/"bonus"/"bonus.ini"),
+                read(obj/"checkpoint"/"checkpoint.ini"),read(obj/"turtle"/"turtle.ini"),read(obj/"entrance"/"entrance.ini")});
+            Imaging imaging;
+            SpriteStore store{data,{}};
+            LoadSprite load=std::ref(store);
+            if (game.exit.present) use_door_art(game.exit,store(game.exit.door_sprite));
+            std::string word;
+            while (std::cin>>word) {
+                if (word=="at") {
+                    float x,y;
+                    if (!(std::cin>>x>>y)) throw std::runtime_error("expected: at X Y");
+                    respawn_player(game.hero,{x,y});
+                    game.camera.snap(camera_target(game.hero));
+                } else if (word=="shot") {
+                    fs::path out;
+                    if (!(std::cin>>out) || out.extension()!=".png") throw std::runtime_error("expected: shot OUT.png");
+                    auto view=camera_view(game.camera,game.map_w,game.map_h,800,600);
+                    Image img(800,600);
+                    draw_game(img,{view.x,view.y,800,600},game,load);
+                    save_png(std::move(img),out);
+                } else {
+                    int ticks=integer(word.c_str()), direction, jump;
+                    if (!(std::cin>>direction>>jump) || ticks<0 || direction<-1 || direction>1 || (jump!=0 && jump!=1))
+                        throw std::runtime_error("expected: TICKS DIRECTION(-1..1) JUMP(0/1)");
+                    for (int i=0;i<ticks;++i) step_game(game,direction,i==0 && jump);
+                }
+                const auto& p=game.hero;
+                std::cout<<"tick "<<game.ticks<<" alex "<<p.position.x<<","<<p.position.y<<" hearts "<<game.health
+                         <<" lives "<<game.lives<<" money "<<game.loot.score<<" exit "<<game.exit.state
+                         <<" outcome "<<int(game.outcome)<<"\n";
+            }
             return 0;
         }
         bool with_player = argc>1 && std::string(argv[1])=="player";
         if ((argc!=5 && argc!=9) || (!with_player && std::string(argv[1])!="render"))
             throw std::runtime_error("usage: terrain inspect MAPS_DIR | terrain trace DATA_DIR MAP_FILE | "
                                      "terrain render|player DATA_DIR MAP_FILE OUT.png [left top width height] | "
-                                     "terrain scene DATA_DIR MAP_FILE OUT.png center_x center_y [width height]");
+                                     "terrain scene DATA_DIR MAP_FILE OUT.png center_x center_y [width height] | "
+                                     "terrain play DATA_DIR MAP_FILE < commands");
         fs::path output=argv[4];
         if (output.extension()!=".png") throw std::runtime_error("output must be a .png file");
         auto bytes=read(argv[3]);
@@ -164,10 +238,8 @@ int main(int argc, char** argv) {
         }
         auto view=argc==5 ? bounds(tiles) : Rect{integer(argv[5]),integer(argv[6]),integer(argv[7]),integer(argv[8])};
         Imaging imaging;
-        std::set<std::string> loaded;
-        auto img=render(tiles,view,[&](const std::string& key) {
-            loaded.insert(key); return sprite(argv[2],key);
-        });
+        SpriteStore store{argv[2],{}};
+        auto img=render(tiles,view,std::ref(store));
         if (player) {
             auto strip=sprite(argv[2],player->sprite,true);
             draw_standing_player(img,view,*player,strip);
@@ -175,7 +247,7 @@ int main(int argc, char** argv) {
                      <<player->rest.x<<","<<player->rest.y<<"), WRF segment "<<player->floor_index<<"\n";
         }
         save_png(std::move(img),output);
-        std::cout<<tiles.size()<<" terrain instances; "<<loaded.size()<<" visible sprite keys; viewport "
+        std::cout<<tiles.size()<<" terrain instances; "<<store.decoded.size()<<" visible sprite keys; viewport "
                  <<view.x<<","<<view.y<<" "<<view.w<<"x"<<view.h<<" -> "<<output.string()<<"\n";
     } catch (const std::exception& e) {
         std::cerr<<"terrain: "<<e.what()<<"\n"; return 1;

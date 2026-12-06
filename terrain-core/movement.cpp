@@ -11,12 +11,12 @@ struct Hit { double time, nx, ny; };
 
 // Sweep a box against a finite segment. Axis-aligned faces and the line normal
 // suffice; using the infinite line alone would snag Alex beyond platform ends.
-std::optional<Hit> sweep(const PlatformPlayer& p, Point delta, const Segment& s) {
+std::optional<Hit> sweep(Point position, Rect body, Point delta, const Segment& s) {
     if (s.tag & 0x10) return {};
     const double dx=s.x2-s.x1, dy=s.y2-s.y1, len=std::hypot(dx,dy);
     if (!len) return {};
-    const double hw=p.body.w*.5, hh=p.body.h*.5;
-    const double cx=p.position.x+p.body.x+hw, cy=p.position.y+p.body.y+hh;
+    const double hw=body.w*.5, hh=body.h*.5;
+    const double cx=position.x+body.x+hw, cy=position.y+body.y+hh;
     const double nx=dy/len, ny=-dx/len;
     if (!(s.tag&1)) {
         // One-way floors do not obstruct an upward jump or an approach from underneath.
@@ -43,8 +43,34 @@ std::optional<Hit> sweep(const PlatformPlayer& p, Point delta, const Segment& s)
 }
 }
 
+bool move_body(Point& position, Point& v, Rect body, const std::vector<Segment>& lines) {
+    bool grounded=false;
+    for (int pass=0; pass<4; ++pass) {
+        Point delta=v;
+        if (delta.x==0 && delta.y==0) break;
+        std::optional<Hit> first;
+        for (const auto& line : lines) {
+            auto hit=sweep(position,body,delta,line);
+            if (hit && (!first || hit->time<first->time)) first=hit;
+        }
+        double t=first ? first->time : 1;
+        position.x+=float(delta.x*t);
+        position.y+=float(delta.y*t);
+        if (!first) break;
+        double normal_speed=v.x*first->nx+v.y*first->ny;
+        v.x-=float(first->nx*normal_speed);
+        v.y-=float(first->ny*normal_speed);
+        if (first->ny < -0.2) grounded=true;
+        // Windows stores the contact position and the full tangential velocity,
+        // then integrates that velocity; it does not multiply the tangent by 1-t.
+    }
+    return grounded;
+}
+
 void step_player(PlatformPlayer& p, const std::vector<Segment>& lines, int dir, bool jump) {
     if (dir < -1 || dir > 1) throw std::invalid_argument("invalid horizontal direction");
+    // 0x4126b0: dying and the level-exit sequence ignore input but keep drag and gravity.
+    if (p.dying || p.winning) { dir=0; jump=false; }
     auto& v=p.velocity;
     v.x*=0.9f;
     v.y*=0.9f;
@@ -58,35 +84,31 @@ void step_player(PlatformPlayer& p, const std::vector<Segment>& lines, int dir, 
         p.jump_ticks=50;
     } else if (p.jump_ticks) {
         v.y+=(p.jump_ticks-- * -1.7f)*(1.f/50);
+    } else if (p.boost_ticks) {
+        // Port inference: the rebound thrust fades linearly, like the normal jump's.
+        v.y-=p.boost_power*float(p.boost_ticks--)/float(p.boost_total);
     }
 
-    p.grounded=false;
-    for (int pass=0; pass<4; ++pass) {
-        Point delta=v;
-        if (delta.x==0 && delta.y==0) break;
-        std::optional<Hit> first;
-        for (const auto& line : lines) {
-            auto hit=sweep(p,delta,line);
-            if (hit && (!first || hit->time<first->time)) first=hit;
-        }
-        double t=first ? first->time : 1;
-        p.position.x+=float(delta.x*t);
-        p.position.y+=float(delta.y*t);
-        if (!first) break;
-        double normal_speed=v.x*first->nx+v.y*first->ny;
-        v.x-=float(first->nx*normal_speed);
-        v.y-=float(first->ny*normal_speed);
-        if (first->ny < -0.2) { p.grounded=true; p.jump_ticks=0; }
-        // Windows stores the contact position and the full tangential velocity,
-        // then integrates that velocity; it does not multiply the tangent by 1-t.
+    p.grounded=move_body(p.position,v,p.body,lines);
+    if (p.grounded) p.jump_ticks=p.boost_ticks=0;
+    if (p.invulnerable>0) {
+        --p.invulnerable;
+        p.blink=p.blink<=-5 ? 5 : p.blink-1;
     }
-    auto next=p.grounded ? (dir ? Action::run : Action::stand) : (v.y<0 ? Action::rise : Action::fall);
-    if (next!=p.action) { p.action=next; p.phase=0; }
+
+    Action next;
+    if (p.dying) next=Action::die;
+    else if (p.cheering) next=Action::win;
+    else if (p.hurt_ticks>0) { next=Action::hurt; --p.hurt_ticks; }
+    else next=p.grounded ? (dir ? Action::run : Action::stand) : (v.y<0 ? Action::rise : Action::fall);
+    if (next!=p.action) { p.action=next; p.phase=0; p.finished=false; }
     else {
         auto& a=p.clip();
         int length=a.frames*1024;
         p.phase+=length/a.duration_ticks;
-        if (next==Action::rise || next==Action::fall) p.phase=std::min(p.phase,length-1);
+        bool once=next==Action::die || next==Action::win;
+        if (once && p.phase>=length-1) p.finished=true;
+        if (once || next==Action::rise || next==Action::fall) p.phase=std::min(p.phase,length-1);
         else p.phase%=length;
     }
 }

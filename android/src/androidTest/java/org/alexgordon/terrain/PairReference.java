@@ -57,7 +57,8 @@ final class PairReference {
                 "Camera must start on the body centre: "+Arrays.toString(level.cameraView(412,540)));
         NativeLevel.Progress initial=level.progress();
         require(initial.checkpoint==0 && initial.score==0 && initial.coins==0 && initial.totalCoins==177 &&
-                initial.starCount()==0 && initial.starSlots==7,"Wrong fresh level-one HUD inventory");
+                initial.starCount()==0 && initial.starSlots==7 && initial.lives==3 && initial.health==4,
+                "Wrong fresh level-one HUD inventory");
         int[] initialHud=hudPixels(hud,initial);
         checkHudColor(initialHud[17*800+24],221,200,152,"Money bag");
         checkHudColor(initialHud[21*800+384],218,118,33,"Star plate");
@@ -65,6 +66,10 @@ final class PairReference {
         checkHudColor(initialHud[12*800+427],239,212,88,"Right-aligned zero stars");
         require((initialHud[30*800+45]>>>24)==128,"Money plate lost its half-transparent mask");
         require(initialHud[20*800+250]==0,"HUD should leave the world visible between the plates");
+        checkHudColor(initialHud[19*800+727],87,47,7,"Centred MENU label");
+        checkHudColor(initialHud[570*800+140],215,0,1,"First heart");
+        checkHudColor(initialHud[570*800+191],215,0,1,"Fourth heart");
+        require(((initialHud[570*800+208]>>>8)&255)>150,"A fresh level shows four hearts, not five");
         int[] scene=level.render(-5831-206,-88-270,412,540);
         int covered=0, blue=0;
         for (int px : scene) {
@@ -105,8 +110,9 @@ final class PairReference {
         for (int i=0;i<3;i++) level.advance(12,0,false);
         // Take the upper route from the start. No position overrides: the ordinary jump
         // input must carry Alex through Lucky's trigger while he is still in the air.
+        // The sixth jump lands on the first turtle (a stomp rebound), and the later launches allow for it.
         int tick=0;
-        for (int launch : new int[]{120,239,337,432,540,630,720,810,900,990,1080,1170,1260}) {
+        for (int launch : new int[]{120,239,337,432,540,636,776,916,1036,1144,1276}) {
             while (tick<launch) {
                 int n=Math.min(12,launch-tick);
                 level.advance(n,1,false);
@@ -125,8 +131,10 @@ final class PairReference {
         for (int i=0;i<3;i++) level.advance(12,0,false);
         checkLanding(level,-1960,-513);
 
-        // Jump from the lip of the checkpoint platform to the shelf carrying star slot 1.
-        for (int n=166;n>0;n-=12) level.advance(Math.min(n,12),1,false);
+        // Hop over the second turtle (patrolling x -1655..-1555) untouched, then jump to the shelf carrying star slot 1.
+        for (int n=44;n>0;n-=12) level.advance(Math.min(n,12),1,false);
+        level.advance(1,1,true);
+        for (int n=120;n>0;n-=12) level.advance(Math.min(n,12),1,false);
         level.advance(1,1,true);
         for (int i=0;i<33 && level.progress().starMask==0;i++) level.advance(12,1,false);
         NativeLevel.Progress star=level.progress();
@@ -138,14 +146,51 @@ final class PairReference {
         NativeLevel.Progress retry=level.progress();
         require(retry.starMask==star.starMask && retry.coins==star.coins && retry.score==star.score,
                 "Respawn reset the level collection");
+
+        // Running right from Lucky 1 crosses the second turtle's whole patrol (x -1655..-1555) on the ground.
+        for (int i=0;i<3;i++) level.advance(12,0,false);
+        int ran=0;
+        while (level.progress().health==4 && ran<400) { level.advance(4,1,false); ran+=4; }
+        NativeLevel.Progress bitten=level.progress();
+        require(bitten.health==3 && bitten.lives==3 && bitten.outcome==NativeLevel.PLAYING,
+                "A turtle's side must cost exactly one heart: "+bitten.health+" after "+ran+" ticks");
+        float hitX=level.playerAnchor()[0];
+        require(hitX>-1760 && hitX<-1500,"Turtle contact happened away from its patrol: "+hitX);
+        for (int i=0;i<4;i++) level.advance(12,1,false);
+        require(level.progress().health==3,"Blinking invulnerability must ignore repeated contact");
+        int[] door=level.render(5696-112,-600,800,600);
+        require(door.length==800*600,"Exit door view failed to render");
+
+        level.restart();
+        NativeLevel.Progress fresh=level.progress();
+        require(fresh.score==0 && fresh.coins==0 && fresh.starMask==0 && fresh.checkpoint==0 && fresh.lives==3 &&
+                fresh.health==4 && fresh.outcome==NativeLevel.PLAYING,"Restart must restore the fresh level");
+        require(Arrays.equals(level.playerAnchor(),new float[]{-5831,-33}),"Restart must return Alex to the start");
+
+        // Banner: stage font centred near the middle (footage 5:16), continue line in the HUD font below it.
+        int[] playing=hudPixels(hud,fresh);
+        int[] done=hudPixels(hud,new NativeLevel.Progress(new int[]{0,177,0,7,0,0,3,4,NativeLevel.COMPLETE,100}));
+        int idle=gold(playing,68,732,261,302), headline=gold(done,68,732,261,302), line=gold(done,180,620,309,330);
+        require(idle==0 && headline>4000 && line>150,
+                "LEVEL COMPLETE! banner missing or misplaced: "+headline+" headline, "+line+" subtitle pixels");
+        require(gold(done,0,800,200,250)<50,"Banner drawn too high");
+    }
+
+    private static int gold(int[] hud,int x0,int x1,int y0,int y1) {
+        int n=0;
+        for (int y=y0;y<=y1;y++) for (int x=x0;x<x1;x++) {
+            int px=hud[y*800+x], r=(px>>>16)&255, g=(px>>>8)&255, b=px&255;
+            if ((px>>>24)>200 && r>200 && g>110 && g<220 && b<110) n++;
+        }
+        return n;
     }
 
     private static int[] hudPixels(PlayHud hud,NativeLevel.Progress progress) {
-        Bitmap bmp=Bitmap.createBitmap(800,48,Bitmap.Config.ARGB_8888);
+        Bitmap bmp=Bitmap.createBitmap(800,600,Bitmap.Config.ARGB_8888);
         try {
-            hud.draw(new Canvas(bmp),bmp.getWidth(),progress);
-            int[] pixels=new int[800*48];
-            bmp.getPixels(pixels,0,800,0,0,800,48);
+            hud.draw(new Canvas(bmp),800,600,progress);
+            int[] pixels=new int[800*600];
+            bmp.getPixels(pixels,0,800,0,0,800,600);
             return pixels;
         } finally { bmp.recycle(); }
     }

@@ -156,7 +156,9 @@ public final class TerrainActivity extends Activity {
                     alex.setText(play ? "Respawn" : "Alex");
                     if (play) {
                         game = new PlaySurface(this,opened,hud,worker,status::setText,
-                                p -> status.setText("Level 1  |  Coins: "+p.coins+"/"+p.totalCoins+
+                                p -> status.setText(p.outcome==NativeLevel.COMPLETE ? "Level 1 complete! Tap the game to play again." :
+                                        p.outcome==NativeLevel.GAME_OVER ? "Game over. Tap the game to try again." :
+                                        "Level 1  |  Coins: "+p.coins+"/"+p.totalCoins+
                                         (p.checkpoint==0 ? "" : "  |  Checkpoint "+p.checkpoint)));
                         display.addView(game);
                         alex.setEnabled(true);

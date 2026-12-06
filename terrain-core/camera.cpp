@@ -18,6 +18,14 @@ void axis(double& camera, double target, double dead, double reach, double scale
 void FollowCamera::follow(Point target) {
     axis(x,target.x,30,130,100,130);
     axis(y,target.y,80,160,80,80);
+    shake_x=shake_y=0;
+    if (shake_left>0 && shake_total>0) {
+        --shake_left;
+        double envelope=std::sin(double(shake_left)/shake_total)*shake_amplitude;
+        auto unit=[&] { shake_rng=shake_rng*214013u+2531011u; return int((shake_rng>>16)&0x7fff)/16383.5-1; };
+        shake_x=unit()*envelope;
+        shake_y=unit()*envelope;
+    }
 }
 
 Point camera_target(const PlatformPlayer& p) {
@@ -30,7 +38,7 @@ Rect camera_view(const FollowCamera& c, int map_w, int map_h, int w, int h) {
         double limit=std::max(0,map/2-view/2);
         return std::clamp(v,-limit,limit);
     };
-    double cx=clamp(c.x,map_w,w), cy=clamp(c.y,map_h,h);
+    double cx=clamp(c.x,map_w,w)+c.shake_x, cy=clamp(c.y,map_h,h)+c.shake_y;
     return {int(std::lround(cx-w/2.0)),int(std::lround(cy-h/2.0)),w,h};
 }
 }

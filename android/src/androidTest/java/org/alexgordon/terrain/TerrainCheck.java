@@ -83,7 +83,7 @@ public final class TerrainCheck extends Instrumentation {
                 return null;
             });
             code = Activity.RESULT_OK;
-            result.putString("result","PASS: viewer, coin and star HUD, run/jump to a level star, checkpoints and respawn");
+            result.putString("result","PASS: viewer, HUD, run/jump to a level star, checkpoints, respawn, turtle damage, restart and banner");
         } catch (Exception | AssertionError e) {
             result.putString("result","FAIL: "+android.util.Log.getStackTraceString(e));
         } finally {
