@@ -148,6 +148,63 @@ void respawn_at_checkpoint(Game& g) {
     if (g.outcome==Game::playing && !g.hero.dying && !g.hero.winning) respawn(g);
 }
 
+std::vector<int> save_progress(const Game& start, const Game& game) {
+    const auto& g=game.outcome==Game::game_over ? start : game;
+    std::vector<int> saved={1,int(start.loot.score),start.lives,int(g.loot.score),g.lives,g.health,
+                            int(g.checkpoints.current),g.elapsed_ticks(),int(g.outcome)};
+    for (const auto& marker:g.checkpoints.markers) saved.push_back(marker.clip!=0);
+    for (const auto& item:g.loot.items) if (!item.loose) saved.push_back(item.collected);
+    for (const auto& turtle:g.turtles.list) saved.push_back(!turtle.active || turtle.state==16);
+    return saved;
+}
+
+void restore_progress(Game& start, Game& game, const std::vector<int>& saved) {
+    const auto count=start.checkpoints.markers.size();
+    if (saved.size()!=9+count+start.loot.items.size()+start.turtles.list.size() ||
+        saved[0]!=1 || saved[1]<0 || saved[2]<=0 || saved[3]<saved[1] || saved[4]<=0 ||
+        saved[5]<1 || saved[5]>5 || saved[6]<0 || std::size_t(saved[6])>count || saved[7]<0 ||
+        (saved[8]!=Game::playing && saved[8]!=Game::complete) ||
+        (saved[6] && saved[8+saved[6]]!=1) ||
+        !std::all_of(saved.begin()+9,saved.end(),[](int flag) { return flag==0 || flag==1; }))
+        throw std::runtime_error("invalid or incompatible level save");
+    start.loot.score=unsigned(saved[1]);
+    start.lives=saved[2];
+    game=start;
+    game.loot.score=unsigned(saved[3]);
+    game.lives=saved[4];
+    game.health=saved[5];
+    game.checkpoints.current=unsigned(saved[6]);
+    game.ticks=unsigned(saved[7]);
+    auto flag=saved.begin()+9;
+    for (auto& marker:game.checkpoints.markers) if (*flag++) marker.clip=2;
+    for (auto& item:game.loot.items) {
+        if (!*flag++) continue;
+        item.collected=true;
+        game.loot.stars|=item.star_bit;
+        if (item.kind==Collectible::coin) ++game.loot.coins;
+        if (item.kind==Collectible::coin || item.kind==Collectible::treasure) ++game.loot.treasure;
+    }
+    for (auto& turtle:game.turtles.list) if (*flag++) turtle.active=false;
+    if (game.checkpoints.current) respawn(game);
+    if (saved[8]==Game::complete) {
+        game.outcome=Game::complete;
+        game.outcome_ticks=40;
+        game.ticks+=game.outcome_ticks;
+        auto& e=game.exit;
+        if (e.present) {
+            e.state=3;
+            e.flag_shown=e.has_flag;
+            e.flag_ms=1000;
+            e.hero_stage=3;
+            e.outro=150;
+            e.complete=true;
+            game.hero.position={e.door.x+e.door.w/2.f,float(e.door.y+e.door.h)};
+            game.hero.winning=true;
+            game.camera.snap(camera_target(game.hero));
+        }
+    }
+}
+
 void draw_game(Image& img, Rect view, Game& g, const LoadSprite& load) {
     SceneryActor actor=[&](Image& out, Rect v, const SceneryQuad& q) { draw_exit(out,v,q,g.exit,load); };
     CollectibleSpriteLookup lookup=[&](const std::string& key) { return std::cref(load(key)); };

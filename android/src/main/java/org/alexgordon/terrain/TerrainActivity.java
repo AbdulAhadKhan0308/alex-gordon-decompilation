@@ -69,7 +69,19 @@ public final class TerrainActivity extends Activity {
         mode = new Button(this);
         mode.setText("Play level 1");
         mode.setEnabled(false);
-        mode.setOnClickListener(v -> load(folder,null,game==null ? GameFolder.FIRST : null,null));
+        mode.setOnClickListener(v -> {
+            if (game!=null) {
+                game.saveNow();
+                load(folder,null,null,null);
+                return;
+            }
+            String savedStage=saveFor(folder).stage();
+            if (savedStage==null) load(folder,null,GameFolder.FIRST,null);
+            else new AlertDialog.Builder(this).setTitle("Saved game")
+                    .setPositiveButton("Continue "+savedStage,(dialog,i) -> load(folder,null,savedStage,null,true))
+                    .setNegativeButton("New game",(dialog,i) -> load(folder,null,GameFolder.FIRST,null))
+                    .show();
+        });
         gameBar.addView(mode);
         controls = new LinearLayout(this);
         controls.setMotionEventSplittingEnabled(true);
@@ -150,8 +162,15 @@ public final class TerrainActivity extends Activity {
         result.show();
     }
 
+    private PlaySave saveFor(Uri uri) { return new PlaySave(getSharedPreferences(PREFS,MODE_PRIVATE),uri); }
+
     private void load(Uri uri, Bundle savedCamera, String stage, NativeLevel.Progress previousLevel) {
+        load(uri,savedCamera,stage,previousLevel,false);
+    }
+
+    private void load(Uri uri, Bundle savedCamera, String stage, NativeLevel.Progress previousLevel,boolean restore) {
         boolean play=stage!=null;
+        PlaySave save=saveFor(uri);
         int ticket = ++generation;
         mode.setEnabled(false);
         if (game!=null) game.pauseGame();
@@ -165,7 +184,11 @@ public final class TerrainActivity extends Activity {
                 NativeLevel opened=play ? source.load(stage,true,previousLevel) : source.load();
                 int[] bounds;
                 float[] player;
-                try { bounds = opened.bounds(); player = opened.playerAnchor(); }
+                try {
+                    if (restore) save.restore(stage,opened);
+                    bounds=opened.bounds();
+                    player=opened.playerAnchor();
+                }
                 catch (IOException e) { opened.close(); throw e; }
                 runOnUiThread(() -> {
                     if (ticket != generation) { opened.close(); return; }
@@ -189,14 +212,14 @@ public final class TerrainActivity extends Activity {
                     float startX = hasPlayer ? player[0] : -1344;
                     float startY = hasPlayer ? player[1] : -24;
                     mode.setEnabled(true);
-                    mode.setText(play ? "Viewer" : "Play level 1");
+                    mode.setText(play ? "Viewer" : save.stage()!=null ? "Play" : "Play level 1");
                     controls.setVisibility(play ? View.VISIBLE : View.GONE);
                     alex.setText(play ? "Respawn" : "Alex");
                     focus.setText(play ? "Levels" : "Tile pair");
                     focus.setEnabled(true);
                     if (play) {
                         focus.setOnClickListener(v -> chooseLevel(stages));
-                        game = new PlaySurface(this,opened,hud,stage,worker,status::setText,
+                        game = new PlaySurface(this,opened,hud,stage,save,worker,status::setText,
                                 p -> status.setText(p.outcome==NativeLevel.COMPLETE ? "Level "+stage+" complete! Tap to continue." :
                                         p.outcome==NativeLevel.GAME_OVER ? "Game over. Tap the game to try again." :
                                         "Level "+stage+"  |  Coins: "+p.coins+"/"+p.totalCoins+
@@ -240,7 +263,10 @@ public final class TerrainActivity extends Activity {
 
     @Override protected void onPause() {
         resumed=false;
-        if (game!=null) game.pauseGame();
+        if (game!=null) {
+            game.pauseGame();
+            game.saveNow();
+        }
         super.onPause();
     }
 

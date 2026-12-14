@@ -1,15 +1,21 @@
 package org.alexgordon.terrain;
 
 import java.io.IOException;
+import java.util.zip.CRC32;
 
 /** The activity serializes all calls (including close) on its render worker. */
 final class NativeLevel implements AutoCloseable {
     static { System.loadLibrary("alexterrain"); }
     private long handle;
+    final long mapSignature;
 
     NativeLevel(byte[] map, byte[] wrf, byte[] ini, byte[] bonus, byte[] checkpoint, byte[] turtle, byte[] entrance,
                 Progress previous)
             throws IOException {
+        CRC32 crc=new CRC32();
+        crc.update(map);
+        if (wrf!=null) crc.update(wrf);
+        mapSignature=crc.getValue();
         handle = open(map,wrf,ini,bonus,checkpoint,turtle,entrance,
                 previous==null ? 0 : previous.score,previous==null ? 3 : previous.lives);
     }
@@ -28,6 +34,8 @@ final class NativeLevel implements AutoCloseable {
     void respawn() throws IOException { respawnAtCheckpoint(handle); }
     /** Back to the level's opening state: start position, all coins, turtles and the closed door. */
     void restart() throws IOException { restartLevel(handle); }
+    int[] snapshot() throws IOException { return saveState(handle); }
+    void restore(int[] data) throws IOException { restoreState(handle,data); }
     static final int PLAYING=0, COMPLETE=1, GAME_OVER=2;
     static final class Progress {
         final int coins, totalCoins, starMask, starSlots, score, checkpoint, lives, health, outcome, outcomeTicks;
@@ -55,6 +63,8 @@ final class NativeLevel implements AutoCloseable {
     private static native int step(long handle, int ticks, int x, int y, boolean jump, boolean boost) throws IOException;
     private static native void respawnAtCheckpoint(long handle) throws IOException;
     private static native void restartLevel(long handle) throws IOException;
+    private static native int[] saveState(long handle) throws IOException;
+    private static native void restoreState(long handle, int[] data) throws IOException;
     private static native int[] progress(long handle) throws IOException;
     private static native int[] view(long handle, int w, int h) throws IOException;
     private static native String[] keys(long handle) throws IOException;

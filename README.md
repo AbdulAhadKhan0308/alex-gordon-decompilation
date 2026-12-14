@@ -80,7 +80,7 @@ The app needs Android 8.0+ and an `arm64-v8a` phone or `x86_64` emulator.
    **Tile pair** centers the original terrain check. Old terrain-only folders
    without the WRF still work and display a notice. If adding player data,
    copy all four extra files above, then reselect the folder.
-   The app remembers only the selected tree URI. It requests no broad
+   The app remembers the selected tree URI and keeps its saves in private app storage. It requests no broad
    storage or network permissions and bundles no game assets.
 5. To **Play level 1**, also supply the following files from your installation:
    - Under `objects\hero\normal`: `run`, `jump_up`, `jump_down`, `idle3_in`
@@ -118,8 +118,15 @@ The app needs Android 8.0+ and an `arm64-v8a` phone or `x86_64` emulator.
    Money and lives carry into the next stage. **Levels** opens the local map
    picker. After **GAME OVER!**, tap to retry. **Respawn** returns Alex to the last
    Lucky without costing a life. Money, coins, and level stars are kept across respawns. **Viewer**
-   returns to the inspection view. Each Play session starts over. The original
+   returns to the inspection view. The original
    terrain/standing preview still works without the additional Play assets.
+6. The app saves when you reach a checkpoint, gain or lose a life, complete
+   a level, switch to Viewer or leave the app. Tap **Play**, then **Continue**
+   to return to the last checkpoint (or the stage start) with your inventory.
+   Returning after completion reopens the cleared stage so you can select
+   **Next**. **New game**, **Replay**, or choosing a stage in **Levels**
+   starts a new run in that folder's save slot. A save cannot be loaded over
+   changed MAP/WRF files. The original game folder is never written to.
 
 The [document reader](android/src/main/java/org/alexgordon/terrain/GameFolder.java)
 enumerates provider IDs rather than assuming a URI is a filesystem path.
@@ -347,8 +354,7 @@ contact commit `0x414540`
   `game_over` strings in the `stage` font, centred with the baseline 4 px below
   the middle; the continue line uses the HUD font 26 px below the middle. The
   original says "click your left mouse button to continue"; the port asks for a tap.
-  Touch controls and manual respawn remain port features. Counts
-  start fresh each Play session; the original menu is not recreated.
+  Touch controls and manual respawn remain port features. The original menu is not recreated.
 - [Checkpoints](terrain-core/checkpoints.cpp): the three type-1104 actors on
   the `checkpoints` layer save their own MAP anchors: `(-1960,-560)`,
   `(831,-179)` and `(3409,-82)`. No button or landing is needed. Lucky changes
@@ -361,7 +367,9 @@ contact commit `0x414540`
   score and awake markers across a retry is consistent with that path; it was
   not verified by playing the Windows game. The port uses a per-tick box overlap
   and its own idle random sequence. **Respawn** is a port shortcut that costs no
-  life; nothing is saved across Play sessions.
+  life. [PlaySave](android/src/main/java/org/alexgordon/terrain/PlaySave.java)
+  saves the stage, awake markers, inventory, placed pickups, defeated turtles,
+  elapsed time and completion status. Loose drops and active animations are not saved.
 - [Scenery](terrain-core/scenery.cpp): Play draws every sprite layer of the map
   in its original order, not just the two terrain layers: sky and underwater
   backdrop, distant treeline and sea, clouds, dunes, palms, signs, bushes and

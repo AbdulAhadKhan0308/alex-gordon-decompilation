@@ -58,7 +58,7 @@ public final class TerrainCheck extends Instrumentation {
                 PairReference.checkAlpha(pixels);
             }
             GameFolder playFolder=new GameFolder(ctx.getContentResolver(),Uri.parse(tree));
-            PairReference.checkStages(playFolder);
+            PairReference.checkStages(playFolder,new PlaySave(ctx.getSharedPreferences("replay-test",Context.MODE_PRIVATE),Uri.parse(tree)));
             Activity activity = startActivitySync(new Intent(ctx,TerrainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
             launched = activity;
             long deadline = SystemClock.elapsedRealtime()+30000;

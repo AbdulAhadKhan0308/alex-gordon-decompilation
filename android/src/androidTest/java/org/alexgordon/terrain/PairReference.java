@@ -52,7 +52,7 @@ final class PairReference {
         return pair;
     }
 
-    static void checkStages(GameFolder folder) throws Exception {
+    static void checkStages(GameFolder folder,PlaySave save) throws Exception {
         List<String> stages=folder.stages();
         String second=folder.next("1-1",stages);
         require("1-2".equals(second),"Supply both map1-1 and map1-2 MAP/WRF pairs to test progression");
@@ -60,12 +60,18 @@ final class PairReference {
         try (NativeLevel level=folder.load("1-1",true,null)) {
             PlayHud hud=folder.loadHud("1-1");
             checkPlay(level,hud);
-            cleared=firstCourse(level,hud);
+            cleared=firstCourse(level,hud,save);
         }
         try (NativeLevel level=folder.load(second,true,cleared)) {
             require(level.progress().score==cleared.score && level.progress().lives==cleared.lives &&
                     level.progress().checkpoint==0 && level.progress().starMask==0 && level.progress().coins==0 &&
                     level.progress().totalCoins==270,"Expected carried money/lives and a fresh second level");
+            try {
+                save.restore("1-1",level);
+                throw new AssertionError("Restored a first-stage save onto a different map");
+            } catch (java.io.IOException expected) {
+                require(expected.getMessage().contains("Map has changed"),"Unexpected save error: "+expected);
+            }
             secondCourse(level);
         }
     }
@@ -91,7 +97,7 @@ final class PairReference {
         require(Arrays.equals(frame,level.render(origin[0],origin[1],412,540)),"Play frame buffers differ");
     }
 
-    private static NativeLevel.Progress firstCourse(NativeLevel level,PlayHud hud) throws Exception {
+    private static NativeLevel.Progress firstCourse(NativeLevel level,PlayHud hud,PlaySave save) throws Exception {
         run(level,1,120,false);
         for (int ticks:new int[]{119,98,95,108,96,140,140,120,108,132,120,95,140}) run(level,1,ticks,true);
         run(level,0,50,false);
@@ -100,6 +106,7 @@ final class PairReference {
         run(level,1,335,false);
         NativeLevel.Progress wet=level.progress();
         require(wet.swimming() && wet.airPermille<1000,"First dive did not start the oxygen clock");
+        save.write("1-1",level);
         move(level,90,1,1,false,false);
         move(level,135,1,0,false,true);
         require(level.progress().airPermille<wet.airPermille-100,"Boost did not consume extra air");
@@ -127,6 +134,18 @@ final class PairReference {
         int[] banner=hudPixels(hud,done);
         require(gold(banner,68,732,261,302)>4000 && gold(banner,180,620,309,330)>150,
                 "Completion banner missing or misplaced");
+        int[] finished=level.snapshot();
+        save.restore("1-1",level);
+        NativeLevel.Progress resumed=level.progress();
+        require(resumed.checkpoint==1 && !resumed.swimming() && resumed.coins==wet.coins &&
+                resumed.score==wet.score && resumed.lives==wet.lives && resumed.health==wet.health &&
+                level.playerAnchor()[0]==-1960,"Resume must return to Lucky with earned inventory, not underwater");
+        level.restore(finished);
+        save.write("1-1",level);
+        level.restart();
+        save.restore("1-1",level);
+        require(level.progress().outcome==NativeLevel.COMPLETE && level.progress().score==done.score,
+                "Completion must survive a reload");
         return done;
     }
 

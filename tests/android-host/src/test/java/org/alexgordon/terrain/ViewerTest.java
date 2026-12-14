@@ -107,7 +107,7 @@ public class ViewerTest {
             v.stop();
         }
         GameFolder playFolder=new GameFolder(ctx.getContentResolver(),tree);
-        PairReference.checkStages(playFolder);
+        PairReference.checkStages(playFolder,new PlaySave(ctx.getSharedPreferences("replay-test",Context.MODE_PRIVATE),tree));
         Uri wrong = DocumentsContract.buildTreeDocumentUri(AUTH,"id:design1");
         IOException missing = assertThrows(IOException.class,() -> new GameFolder(ctx.getContentResolver(),wrong).load());
         assertTrue(missing.getMessage().contains("maps/map1-1.map"));

@@ -136,19 +136,19 @@ Java_org_alexgordon_terrain_NativeLevel_open(JNIEnv* env, jclass, jbyteArray map
 
 namespace {
 template<class Keys> jobjectArray strings_of(JNIEnv* env, const Keys& keys) {
-        auto strings = env->FindClass("java/lang/String");
-        if (!strings) return nullptr;
-        auto result = env->NewObjectArray(static_cast<jsize>(keys.size()), strings, nullptr);
-        if (!result) return nullptr;
-        jsize i=0;
-        for (const auto& key : keys) {
-            auto value = env->NewStringUTF(key.c_str());
-            if (!value) return nullptr;
-            env->SetObjectArrayElement(result, i++, value);
-            env->DeleteLocalRef(value);
-            if (env->ExceptionCheck()) return nullptr;
-        }
-        return result;
+    auto strings=env->FindClass("java/lang/String");
+    if (!strings) return nullptr;
+    auto result=env->NewObjectArray(static_cast<jsize>(keys.size()),strings,nullptr);
+    if (!result) return nullptr;
+    jsize i=0;
+    for (const auto& key:keys) {
+        auto value=env->NewStringUTF(key.c_str());
+        if (!value) return nullptr;
+        env->SetObjectArrayElement(result,i++,value);
+        env->DeleteLocalRef(value);
+        if (env->ExceptionCheck()) return nullptr;
+    }
+    return result;
 }
 }
 
@@ -256,6 +256,29 @@ Java_org_alexgordon_terrain_NativeLevel_restartLevel(JNIEnv* env, jclass, jlong 
 }
 
 extern "C" JNIEXPORT jintArray JNICALL
+Java_org_alexgordon_terrain_NativeLevel_saveState(JNIEnv* env, jclass, jlong handle) {
+    return jni<jintArray>(env,nullptr,[&] {
+        auto& g=play(handle);
+        auto state=ag::save_progress(*scene(handle).start,g);
+        std::vector<jint> values(state.begin(),state.end());
+        return integers(env,values.data(),static_cast<jsize>(values.size()));
+    });
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_org_alexgordon_terrain_NativeLevel_restoreState(JNIEnv* env, jclass, jlong handle, jintArray data) {
+    jni<int>(env,0,[&] {
+        auto& g=play(handle);
+        if (!data) throw std::runtime_error("missing save data");
+        std::vector<jint> state(env->GetArrayLength(data));
+        env->GetIntArrayRegion(data,0,static_cast<jsize>(state.size()),state.data());
+        if (env->ExceptionCheck()) return 0;
+        ag::restore_progress(*scene(handle).start,g,{state.begin(),state.end()});
+        return 1;
+    });
+}
+
+extern "C" JNIEXPORT jintArray JNICALL
 Java_org_alexgordon_terrain_NativeLevel_view(JNIEnv* env, jclass, jlong handle, jint w, jint h) {
     return jni<jintArray>(env,nullptr,[&] {
         const auto& g=play(handle);
@@ -273,7 +296,7 @@ Java_org_alexgordon_terrain_NativeLevel_progress(JNIEnv* env, jclass, jlong hand
                        jint(g.loot.score),jint(g.checkpoints.current),jint(g.lives),jint(g.health),
                        jint(g.outcome),jint(std::min(g.outcome_ticks,1000000)),
                        g.hero.swimming ? 1000*g.hero.air/ag::PlatformPlayer::full_air : -1,
-                       jint(g.hero.grip),jint(g.ticks/100)};
+                       jint(g.hero.grip),jint(g.elapsed_ticks()/100)};
         return integers(env,values,13);
     });
 }

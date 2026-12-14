@@ -19,6 +19,8 @@ final class PlaySurface extends View {
     private final Consumer<String> errors;
     private final Consumer<NativeLevel.Progress> reportProgress, onComplete;
     private final String stage;
+    private final PlaySave save;
+    private NativeLevel.Progress lastSave; // Worker thread only.
     private final Paint paint = new Paint();
     private final Rect screen = new Rect();
     private final Runnable pump = this::pump;
@@ -31,13 +33,13 @@ final class PlaySurface extends View {
     private final Bitmap[] bitmaps = new Bitmap[2];
     private int slot;
 
-    PlaySurface(Context context, NativeLevel level, PlayHud hud, String stage, Executor worker,
+    PlaySurface(Context context, NativeLevel level, PlayHud hud, String stage, PlaySave save, Executor worker,
                 Consumer<String> errors, Consumer<NativeLevel.Progress> reportProgress,
                 Consumer<NativeLevel.Progress> onComplete) {
         super(context);
         this.level=level; this.worker=worker;
         this.errors=errors; this.hud=hud; this.reportProgress=reportProgress;
-        this.stage=stage; this.onComplete=onComplete;
+        this.stage=stage; this.save=save; this.onComplete=onComplete;
         paint.setFilterBitmap(false);
         setContentDescription("Playable level "+stage);
         setOnClickListener(v -> { if (running && finished()) continueGame(); });
@@ -80,6 +82,26 @@ final class PlaySurface extends View {
     }
     void close() { closed=true; pauseGame(); }
 
+    private void saveProgress(NativeLevel.Progress current,boolean force) {
+        if (current.health==0 && current.outcome==NativeLevel.PLAYING) return;
+        if (!force && lastSave!=null && current.checkpoint==lastSave.checkpoint &&
+                current.lives==lastSave.lives && current.outcome==lastSave.outcome) return;
+        try {
+            save.write(stage,level);
+            lastSave=current;
+        } catch (IOException e) {
+            post(() -> { if (!closed) errors.accept("Save failed: "+e.getMessage()); });
+        }
+    }
+
+    void saveNow() {
+        if (closed) return;
+        worker.execute(() -> {
+            try { saveProgress(level.progress(),true); }
+            catch (IOException e) { post(() -> { if (!closed) errors.accept("Save failed: "+e.getMessage()); }); }
+        });
+    }
+
     private void pump() {
         if (!running || busy) return;
         if (getWidth()==0 || getHeight()==0) { postOnAnimation(pump); return; }
@@ -112,6 +134,7 @@ final class PlaySurface extends View {
                 else if (retry) level.respawn();
                 level.advance(retry || replay ? 0 : ticks,direction,vertical,!retry && !replay && pressed,boosting);
                 NativeLevel.Progress nextProgress=level.progress();
+                saveProgress(nextProgress,replay);
                 int[] origin=level.cameraView(w,h);
                 level.renderInto(origin[0],origin[1],w,h,pixels);
                 post(() -> {
