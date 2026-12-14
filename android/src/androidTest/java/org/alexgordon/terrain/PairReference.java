@@ -58,7 +58,7 @@ final class PairReference {
         require("1-2".equals(second),"Supply both map1-1 and map1-2 MAP/WRF pairs to test progression");
         NativeLevel.Progress cleared;
         try (NativeLevel level=folder.load("1-1",true,null)) {
-            PlayHud hud=folder.loadHud("1-1");
+            PlayHud hud=folder.loadHud("1-1",level);
             checkPlay(level,hud);
             cleared=firstCourse(level,hud,save);
         }

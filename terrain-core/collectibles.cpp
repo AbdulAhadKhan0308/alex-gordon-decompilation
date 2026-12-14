@@ -43,7 +43,7 @@ std::optional<Placement> placement(const Bytes& bytes, Block instance, const cha
         }
     }
     if (!kind) throw std::runtime_error("missing collectible subtype");
-    if (*kind > 13 && *kind!=lucky_star) return std::nullopt;
+    if (*kind>lucky_star) return std::nullopt;
     if (!x || !y || angle != 0 || !correct_layer) throw std::runtime_error("unsupported collectible placement");
     if (*kind==lucky_star && (!slot || *slot>=3)) throw std::runtime_error("invalid level star slot");
     return Placement{*kind,*kind==lucky_star ? 1u<<*slot : 0u,*x,*y};
@@ -65,16 +65,17 @@ Collectible prototype(const detail::AnimationIni& ini, std::string_view section)
 
 LevelCollectibles read_collectibles(const Bytes& bytes, const Map& map, const Bytes& ini) {
     const std::initializer_list<std::string_view> sections={"coin_small","coin_big","diamond1","diamond2",
-        "diamond3","diamond4","eye","ring","crown","goblet","star1","star2","life","armor","lucky_star"};
+        "diamond3","diamond4","eye","ring","crown","goblet","star1","star2","life","armor",
+        "freeze","sleep","lava_boots","ice_boots","lucky_star"};
     detail::AnimationIni config(ini,"collectible",sections);
-    std::array<std::optional<Collectible>,15> styles;
+    std::array<std::optional<Collectible>,lucky_star+1> styles;
     auto style=[&](unsigned which) -> const Collectible& {
         auto& item=styles.at(which);
         if (!item) {
             item=prototype(config,sections.begin()[which]);
-            if (which==14) item->kind=Collectible::star;
-            else if (which==13) item->kind=Collectible::heart;
-            else if (which==12) item->kind=Collectible::extra_life;
+            constexpr Collectible::Kind special[]={Collectible::extra_life,Collectible::heart,
+                Collectible::freeze,Collectible::sleep,Collectible::lava_boots,Collectible::ice_boots,Collectible::star};
+            if (which>=12) item->kind=special[which-12];
             else if (which>=2) item->kind=Collectible::treasure;
         }
         return *item;
@@ -85,7 +86,7 @@ LevelCollectibles read_collectibles(const Bytes& bytes, const Map& map, const By
         auto p = placement(bytes,instance,layer);
         if (!p) return;
         // Property 75 selects the bonus descriptor, not the MAP editor sprite.
-        const auto& item=style(p->star_bit ? 14 : p->kind);
+        const auto& item=style(p->kind);
         if (item.kind==Collectible::star) {
             if (level.star_slots & p->star_bit) throw std::runtime_error("duplicate level star slot");
             level.star_slots |= p->star_bit;
@@ -151,6 +152,10 @@ LevelCollectibles::Pickups LevelCollectibles::collect(Rect p) {
         if (c.kind==Collectible::star) stars |= c.star_bit;
         else if (c.kind==Collectible::extra_life) ++picked.lives;
         else if (c.kind==Collectible::heart) ++picked.hearts;
+        else if (c.kind==Collectible::freeze) picked.freeze=true;
+        else if (c.kind==Collectible::sleep) picked.sleep=true;
+        else if (c.kind==Collectible::lava_boots) picked.lava=true;
+        else if (c.kind==Collectible::ice_boots) picked.ice=true;
         else if (!c.loose) {
             if (c.kind==Collectible::coin) ++coins;
             ++treasure;

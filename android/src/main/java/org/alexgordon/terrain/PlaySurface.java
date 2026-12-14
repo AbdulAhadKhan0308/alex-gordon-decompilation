@@ -6,6 +6,7 @@ import android.graphics.Canvas;
 import android.graphics.Paint;
 import android.graphics.Rect;
 import android.os.SystemClock;
+import android.view.MotionEvent;
 import android.view.View;
 import java.io.IOException;
 import java.util.concurrent.Executor;
@@ -18,6 +19,7 @@ final class PlaySurface extends View {
     private final Executor worker;
     private final Consumer<String> errors;
     private final Consumer<NativeLevel.Progress> reportProgress, onComplete;
+    private final Runnable menu;
     private final String stage;
     private final PlaySave save;
     private NativeLevel.Progress lastSave; // Worker thread only.
@@ -35,14 +37,25 @@ final class PlaySurface extends View {
 
     PlaySurface(Context context, NativeLevel level, PlayHud hud, String stage, PlaySave save, Executor worker,
                 Consumer<String> errors, Consumer<NativeLevel.Progress> reportProgress,
-                Consumer<NativeLevel.Progress> onComplete) {
+                Consumer<NativeLevel.Progress> onComplete,Runnable menu) {
         super(context);
         this.level=level; this.worker=worker;
         this.errors=errors; this.hud=hud; this.reportProgress=reportProgress;
         this.stage=stage; this.save=save; this.onComplete=onComplete;
+        this.menu=menu;
         paint.setFilterBitmap(false);
         setContentDescription("Playable level "+stage);
-        setOnClickListener(v -> { if (running && finished()) continueGame(); });
+        setOnClickListener(v -> {
+            if (!running) return;
+            if (finished()) continueGame();
+            else this.menu.run();
+        });
+    }
+
+    @Override public boolean onTouchEvent(MotionEvent event) {
+        if (event.getActionMasked()==MotionEvent.ACTION_DOWN && !finished() &&
+                (event.getX()<getWidth()*686f/800 || event.getY()>getWidth()*57f/800)) return false;
+        return super.onTouchEvent(event);
     }
 
     private boolean finished() { return progress!=null && progress.outcome!=NativeLevel.PLAYING; }
@@ -154,7 +167,8 @@ final class PlaySurface extends View {
                     if (changed) {
                         reportProgress.accept(progress);
                         String state=progress.outcome==NativeLevel.COMPLETE ? " Level complete. Tap to continue." :
-                                progress.outcome==NativeLevel.GAME_OVER ? " Game over. Tap to play again." : "";
+                                progress.outcome==NativeLevel.GAME_OVER ? " Game over. Tap to play again." :
+                                progress.outcome==NativeLevel.FAILED ? " Challenge failed. Tap to retry." : " Tap Menu to pause.";
                         setContentDescription("Playable level "+stage+". Money "+progress.score+". Coins "+progress.coins+
                                 " of "+progress.totalCoins+". Stars "+progress.starCount()+" of "+Integer.bitCount(progress.starSlots)+
                                 ". Lives "+progress.lives+". Hearts "+progress.health+"."+

@@ -27,7 +27,7 @@ Platforms read_platforms(const Bytes& bytes,const Map& map,std::vector<Segment>&
             if (item.width+item.stretch<=0 || item.pause<0 || item.offset<0)
                 throw std::runtime_error("invalid lift dimensions or timing");
         } else if (type==1102) {
-            item.kind=Platform::spring;
+            item.kind=item.tile.sprite=="objects/other/jumppad0" ? Platform::single_use : Platform::spring;
             item.impulse={detail::signed_offset(props.at(67))/100,detail::signed_offset(props.at(68))/100};
             item.thrust=-detail::signed_offset(props.at(103))/100;
             item.period=int(props.at(69))/10;
@@ -84,13 +84,15 @@ void Platforms::advance(PlatformPlayer& p, std::vector<Segment>& lines, std::uin
         }
     }
     for (const auto& item:items) {
+        if (item.broken()) continue;
         if (item.kind==Platform::fragile) {
-            if (item.timer<item.period) lines.insert(lines.end(),item.surfaces.begin(),item.surfaces.end());
+            lines.insert(lines.end(),item.surfaces.begin(),item.surfaces.end());
             continue;
         }
         const auto& t=item.tile;
         float left=t.x+t.ox;
-        lines.push_back({left,item.top(),left+t.width,item.top(),t.width,2});
+        // Down drops through ledges, not through a trampoline or falling platform onto empty space.
+        lines.push_back({left,item.top(),left+t.width,item.top(),t.width,item.kind==Platform::lift ? 2u : 8u});
     }
     rider=-1;
 }
@@ -100,10 +102,10 @@ void Platforms::land(PlatformPlayer& hero,float previous_y) {
     float x=hero.position.x+hero.body.x, feet=hero.position.y+hero.body.y+hero.body.h;
     for (unsigned i=0;i<items.size();++i) {
         auto& item=items[i];
+        if (item.broken()) continue;
         float left=item.tile.x+item.tile.ox;
         if (x>=left+item.tile.width || x+hero.body.w<=left) continue;
         if (item.kind==Platform::fragile) {
-            if (item.timer>=item.period) continue;
             for (const auto& s:item.surfaces) {
                 if (s.y1!=s.y2) continue;
                 bool landed=s.x1<s.x2 && hero.grounded && hero.position.y>previous_y && std::abs(feet-s.y1)<0.01f;
@@ -113,11 +115,11 @@ void Platforms::land(PlatformPlayer& hero,float previous_y) {
             continue;
         }
         if (!hero.grounded || std::abs(feet-item.top())>0.01f) continue;
-        if (item.kind==Platform::spring) {
+        if (item.kind==Platform::spring || item.kind==Platform::single_use) {
             bounce_player(hero,-item.impulse.y,item.period);
             hero.velocity.x+=item.impulse.x;
             hero.boost_power=item.thrust;
-            item.timer=20;
+            item.timer=item.kind==Platform::single_use ? item.period : 20;
         } else {
             rider=int(i);
             if (item.kind==Platform::falling && !item.timer) item.timer=1;
@@ -129,7 +131,7 @@ void Platforms::land(PlatformPlayer& hero,float previous_y) {
 void Platforms::draw(Image& out,Rect view,const LoadSprite& load) const {
     for (const auto& item:items) {
         const auto& t=item.tile;
-        if (item.kind==Platform::fragile && item.timer>=item.period) continue;
+        if (item.broken()) continue;
         if (t.x+t.ox>view.x+view.w || t.x+t.ox+t.width<view.x ||
             item.top()>view.y+view.h || item.top()+t.height<view.y) continue;
         Shift compression{};

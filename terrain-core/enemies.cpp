@@ -42,11 +42,11 @@ void pick_idle(Enemies& all, Enemy& t) { t.clip=1+unsigned(all.rand15()%3); t.ph
 
 EnemyConfig config(Species kind,const LoadData& load) {
     static const char* names[]={"dog/dog","panda/panda","hiena/hiena","archer/archer","hippo/hippo",
-        "beaver/beaver","hedgehog/hedgehog","turtle/turtle","fish/fish","shark/shark","fly_bird/fly_bird",
+        "beaver/beaver","hedgehog/hedgehog","turtle/turtle","bars/bars","fish/fish","shark/shark","fly_bird/fly_bird",
         "fish/jump_fish","fly_bird/kamikaze","mine/mine"};
     const auto* name=names[unsigned(kind)];
     detail::AnimationIni ini(load(std::string("objects/")+name+".ini"),name,
-        {"default","sleep","idle","idle0","idle1","idle2","move","run","swim","param","damage","drop_item"});
+        {"default","sleep","idle","idle0","idle1","idle2","idle3","move","run","swim","param","damage","drop_item"});
     EnemyConfig c;
     const char* bounds=kind==Species::mine ? "idle" : "default";
     c.body={ini.integer("bbx",bounds),ini.integer("bby",bounds),
@@ -57,9 +57,9 @@ EnemyConfig config(Species kind,const LoadData& load) {
         c.knock_x=c.knock_y=6;
         return c;
     }
-    if (kind<=Species::turtle) {
+    if (kind<=Species::leopard) {
         c.idle={clip(ini,"sleep"),clip(ini,"idle0"),clip(ini,kind==Species::dog ? "idle0" : "idle1"),
-                clip(ini,kind==Species::dog ? "idle0" : "idle2")};
+                clip(ini,kind==Species::dog ? "idle0" : kind==Species::leopard ? "idle3" : "idle2")};
         c.move=clip(ini,"move");
         c.accel=real(ini,"accel","param");
         c.max_velocity=real(ini,"max_velocity","param");
@@ -121,8 +121,7 @@ Enemies read_enemies(const Bytes& bytes,const Map& map,const LoadData& load) {
         Enemy t{};
         if (type==1107) {
             int id=int(p.at(145));
-            if (id==8) return; // The supplied data has no jaguar descriptor.
-            if (id<0 || id>7) throw std::runtime_error("unknown walking enemy");
+            if (id<0 || id>8) throw std::runtime_error("unknown walking enemy");
             t.kind=Species(id);
         } else if (type==1119) {
             int id=int(p.at(139));
@@ -168,7 +167,7 @@ void step_enemies(Enemies& all, const std::vector<Segment>& lines, const Platfor
     for (auto& t : all.list) {
         if (!t.active) continue;
         const auto& c=all.configs.at(t.kind);
-        if (t.kind>Species::turtle) {
+        if (t.kind>Species::leopard) {
             drift(t,c,hero);
             int span=c.move.frames*1024;
             t.phase=(t.phase+span/c.move.duration_ticks)%span;
@@ -234,7 +233,7 @@ EnemyContact touch_enemies(Enemies& all, PlatformPlayer& hero, bool boosting) {
         bool swimmer=t.kind==Species::fish || t.kind==Species::shark || t.kind==Species::jumping_fish;
         bool stomp=!swimmer && t.kind!=Species::mine && t.kind!=Species::hedgehog && feet<ty+0.8*c.body.h;
         if (stomp || (swimmer && hero.swimming && boosting)) {
-            if (t.kind<=Species::turtle) {
+            if (t.kind<=Species::leopard) {
                 t.state=16;
                 t.velocity={0,-10};
                 t.stunned_ticks=0;

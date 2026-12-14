@@ -11,6 +11,14 @@
 #include <cstdint>
 
 namespace ag {
+struct Secret { Rect area; bool found{}; };
+struct Guide { Point anchor; std::string message; };
+struct Objective {
+    int seconds{};
+    unsigned required{};
+    std::vector<Secret> secrets;
+    unsigned found{};
+};
 // The Play-mode level: everything one 10 ms tick can change. Copy it to keep a restart point.
 struct Game {
     Point spawn{};
@@ -26,9 +34,17 @@ struct Game {
     FollowCamera camera;
     Enemies enemies;
     LevelExit exit;
+    Objective goal;
+    std::vector<Guide> guides;
+    Animation guide_idle{}, guide_talk{};
+    int hint=-1;
+    std::vector<Rect> fall_zones;
+    std::vector<Tile> hazards;
+    bool lava{};
+    int freeze_ticks{}, sleep_ticks{}, lava_ticks{}, ice_ticks{};
     // A fresh level shows "x3" lives and four hearts (footage 2:53; hero reset 0x412310 sets health 4.0).
     int lives{3}, health{4};
-    enum Outcome { playing, complete, game_over } outcome{playing};
+    enum Outcome { playing, complete, game_over, failed } outcome{playing};
     int outcome_ticks{};
     int down_ticks{};       // ticks since the [die] animation ended
     std::uint64_t ticks{};

@@ -83,7 +83,7 @@ bool push_out(Point& position, Point& v, Rect body, const Segment& s) {
 }
 }
 
-bool move_body(Point& position, Point& v, Rect body, const std::vector<Segment>& lines) {
+bool move_body(Point& position, Point& v, Rect body, const std::vector<Segment>& lines, bool descend) {
     bool grounded=false;
     for (const auto& line : lines) grounded|=push_out(position,v,body,line);
     for (int pass=0; pass<4; ++pass) {
@@ -91,6 +91,7 @@ bool move_body(Point& position, Point& v, Rect body, const std::vector<Segment>&
         if (delta.x==0 && delta.y==0) break;
         std::optional<Hit> first;
         for (const auto& line : lines) {
+            if (descend && !(line.tag&9)) continue;
             auto hit=sweep(position,body,delta,line);
             if (hit && (!first || hit->time<first->time)) first=hit;
         }
@@ -109,14 +110,24 @@ bool move_body(Point& position, Point& v, Rect body, const std::vector<Segment>&
 }
 
 namespace {
-void step_dry(PlatformPlayer& p, const std::vector<Segment>& lines, int dir, bool jump) {
+bool on_ice(const PlatformPlayer& p, const std::vector<Segment>& lines) {
+    if (!p.grounded || p.ice_boots) return false;
+    float x=p.position.x+p.body.x, feet=p.position.y+p.body.y+p.body.h;
+    for (const auto& s:lines)
+        if ((s.tag&4) && s.y1==s.y2 && std::abs(s.y1-feet)<0.01f && x<s.x2 && x+p.body.w>s.x1)
+            return true;
+    return false;
+}
+
+void step_dry(PlatformPlayer& p, const std::vector<Segment>& lines, int dir, bool jump, bool descend=false) {
     auto& v=p.velocity;
-    v.x*=0.9f;
+    bool slip=on_ice(p,lines);
+    v.x*=slip ? 0.985f : 0.9f;
     v.y*=0.9f;
-    if (dir!=p.direction) v.x=0;
+    if (dir!=p.direction && !slip) v.x=0;
     p.direction=dir;
     if (dir) p.face_left=dir<0;
-    if (std::abs(v.x)<3) v.x=std::clamp(v.x+dir,-3.f,3.f);
+    if (std::abs(v.x)<3) v.x=std::clamp(v.x+dir*(slip ? .2f : 1.f),-3.f,3.f);
     v.y+=0.6f;
     if (jump && (p.grounded || p.air_jump)) {
         p.rolling=!p.grounded;
@@ -131,7 +142,7 @@ void step_dry(PlatformPlayer& p, const std::vector<Segment>& lines, int dir, boo
         v.y-=p.boost_power*float(p.boost_ticks--)/float(p.boost_total);
     }
 
-    p.grounded=move_body(p.position,v,p.body,lines);
+    p.grounded=move_body(p.position,v,p.body,lines,descend);
     if (p.grounded) {
         p.jump_ticks=p.boost_ticks=0;
         p.air_jump=p.rolling=false;
@@ -177,7 +188,7 @@ void swim(PlatformPlayer& p, const std::vector<Segment>& lines, Controls input, 
         float top=*water.surface-(p.body.y+p.body.h/2.f);
         if (p.position.y+v.y<top) v.y=std::max(0.f,top-p.position.y);
     }
-    move_body(p.position,v,p.body,lines);
+    move_body(p.position,v,p.body,lines,input.y>0);
     if (moving) p.idle_ticks=0;
     else if (p.idle_ticks<PlatformPlayer::full_air) ++p.idle_ticks;
 
@@ -191,12 +202,12 @@ void swim(PlatformPlayer& p, const std::vector<Segment>& lines, Controls input, 
 }
 
 void grab(PlatformPlayer& p, const std::vector<Climb>& climbs, Controls input) {
-    if (p.release_ticks || p.dying || p.winning || p.hurt_ticks || p.swimming) return;
+    if (p.release_ticks || p.dying || p.winning || p.hurt_ticks || p.swimming || p.boost_ticks) return;
     float hand=p.position.y+p.body.y+16;
     for (unsigned i=0;i<climbs.size();++i) {
         const auto& c=climbs[i];
         if (p.grounded && !(c.pose==Action::ladder && input.y)) continue;
-        if (c.pose==Action::tunnel && (input.y>0 || !p.air_jump || p.velocity.y>0)) continue;
+        if (c.pose==Action::tunnel && (input.y>0 || p.velocity.y>=0)) continue;
         if (c.vertical()) {
             if (std::abs(p.position.x-c.start.x)>p.body.w/2.f ||
                 hand<c.start.y-8 || hand>c.end.y+8) continue;
@@ -238,7 +249,7 @@ bool climb(PlatformPlayer& p, const std::vector<Segment>& lines, const Climb& c,
         float x=std::clamp(p.position.x+speed,c.start.x,c.end.x);
         p.velocity={x-p.position.x,c.height(x)-hand};
     }
-    move_body(p.position,p.velocity,p.body,lines);
+    move_body(p.position,p.velocity,p.body,lines,input.y>0);
     return true;
 }
 }
@@ -251,9 +262,9 @@ void step_player(PlatformPlayer& p, const std::vector<Segment>& lines, Controls 
     if (p.release_ticks>0) --p.release_ticks;
     if (p.swimming) swim(p,lines,input,water);
     else if (p.grip<0 || !climb(p,lines,climbs.at(p.grip),input)) {
-        step_dry(p,lines,input.x,input.jump);
+        step_dry(p,lines,input.x,input.jump,input.y>0 && !input.jump);
         float centre=p.position.y+p.body.y+p.body.h/2.f;
-        if (!p.dying && !p.winning && (water.submerged() ||
+        if (!p.dying && !p.winning && (water.submerged ||
             (water.surface && centre>=*water.surface && p.velocity.y>=0))) {
             p.swimming=true;
             p.air_jump=p.rolling=false;

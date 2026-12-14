@@ -185,6 +185,7 @@ void swimming() {
     check(!hero.swimming && hero.body.h==130 && hero.velocity.y<0,"a clear surface allows a jump");
 
     game.water.surface.reset();
+    game.water.submerged=true;
     game.water.springs={{500,0,30,180}};
     step_game(game,{});
     hero.air=2;
@@ -206,6 +207,13 @@ void installed(const std::filesystem::path& data) {
     auto map=read_map(bytes);
     auto lines=read_wrf(read(data/"maps"/"map1-1.wrf"));
     auto load=[&](const std::string& path){ return read(data/path); };
+    for (const char* stage:{"1-8","2-10","5-9"}) {
+        auto stem=data/"maps"/(std::string("map")+stage);
+        auto file=read(stem.replace_extension(".map"));
+        auto bonus=open_game(file,read_map(file),read_wrf(read(stem.replace_extension(".wrf"))),load);
+        check(bonus.goal.required==(bonus.water.submerged ? 100u : 20u) && bonus.goal.seconds>0,
+              "a timed challenge without a door must have its actual treasure target");
+    }
     auto turtles=read_enemies(bytes,map,load);
     check(turtles.list.size()==5,"level one has five turtles");
     const auto& first=turtles.list[0];

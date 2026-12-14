@@ -8,7 +8,7 @@
 #include <map>
 
 namespace ag {
-enum class Species { dog, panda, hiena, archer, hippo, beaver, hedgehog, turtle,
+enum class Species { dog, panda, hiena, archer, hippo, beaver, hedgehog, turtle, leopard,
                      fish, shark, bird, jumping_fish, diving_bird, mine };
 struct EnemyConfig {
     std::array<Animation,4> idle;

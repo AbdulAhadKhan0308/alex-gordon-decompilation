@@ -70,6 +70,9 @@ int main() {
     arena.push_back({-100,-100,100,-100,200,2});
     for (int i=0;i<110;i++) step_player(runner,arena,0,i==0);
     check(runner.position.y==-100 && runner.grounded && runner.velocity.y==0);
+    auto dropping=runner;
+    for (int i=0;i<50;++i) step_player(dropping,arena,{0,1},{});
+    check(dropping.grounded && std::abs(dropping.position.y)<0.001);
     step_player(runner,arena,-1,true);
     check(runner.face_left && runner.jump_ticks>0);
     respawn_player(runner,{8,-105});

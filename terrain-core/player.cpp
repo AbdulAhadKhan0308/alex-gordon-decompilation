@@ -79,6 +79,7 @@ void respawn_player(PlatformPlayer& p, Point anchor) {
     p.velocity={};
     p.direction=p.jump_ticks=p.phase=0;
     p.air_jump=p.rolling=false;
+    p.ice_boots=false;
     p.boost_ticks=p.boost_total=0;
     p.boost_power=0;
     p.invulnerable=p.blink=p.hurt_ticks=0;

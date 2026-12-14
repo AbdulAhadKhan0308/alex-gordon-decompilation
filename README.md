@@ -1,12 +1,12 @@
 # Alex Gordon level formats and terrain renderer
 
 The Android app has a terrain inspector and a local level player: run, jump,
-swim, climb ropes, collect items, wake Lucky to set a checkpoint, stomp or avoid
-the turtles, and finish at the exit door. It uses the original files
+swim, climb ropes, ride lifts, collect items, wake Lucky to set a checkpoint,
+and finish at the exit door or complete a timed treasure challenge. It uses the original files
 you select, not bundled artwork. The Windows inspector and Android use the
 same C++ core. The Java reference reader is for verification only.
-There are input-only completion checks for 1-1, 1-2 and 1-3. Other numbered maps can be
-selected for testing, but loading them does not mean their mechanics are complete.
+There are input-only completion checks for 1-1, 1-2 and 1-3. The Android host
+test also loads and draws each installed stage. Neither proves exact gameplay parity.
 
 This repository tracks source, tests, and the Gradle wrapper. Build products
 and rendered images stay local; supply the original game data separately.
@@ -91,11 +91,12 @@ The app needs Android 8.0+ and an `arm64-v8a` phone or `x86_64` emulator.
    - Under `images\gamemenu`: `score.gif`, `stars.jpg`, `downitams_left.jpg`,
      `downitams_right.jpg` and `heart.gif`, each with its `_<name>` mask.
      Include `oxigen_empty.jpg`, `_oxigen_empty.gif`, `oxigen_full.jpg` and
-     `_oxygen_full.gif` (the spellings differ).
+     `_oxygen_full.gif` (the spellings differ), `tutwindow.gif` and its mask.
+     Timed stages use `time.jpg` and collection stages use `treasures.jpg`, with their masks.
      Under `shop`: `menu_botton.jpg` and `_menu_botton.gif`. Under `images\font`:
      `PosterBodoniBT` and `stage`, each as `.txt`, `.gif` and `_<name>.gif`.
-   - Copy these folders whole: `objects\checkpoint`, `objects\turtle`,
-     `objects\entrance` and `fx` (the water caustics and the exit's TGA-only art).
+   - Copy `Resources.xml` and these folders whole: `objects\checkpoint`, `objects\turtle`,
+     `objects\tutorial`, `objects\entrance` and `fx` (the water caustics and the exit's TGA-only art).
    - For the scenery, copy these folders: `design1\water`, `design1\decor`,
      `design2\decor`, `design3\decor`, `design6\decor` and `objects\other`.
    - For 1-2 include `maps\map1-2.map`, `maps\map1-2.wrf`, `design3\rope.jpg`,
@@ -110,7 +111,8 @@ The app needs Android 8.0+ and an `arm64-v8a` phone or `x86_64` emulator.
    to leave the water. Boosting into fish defeats them. Bubble springs restore
    air in submerged stages. Climb a vertical rope with **Up/Down**, swing with
    **Left/Right**, and jump off. Use **Down** to release a horizontal rope.
-   Jump repeatedly inside a narrow shaft to climb, or on weak tiles to break through.
+   Use **Down** to drop through one-way ledges. Jump repeatedly inside a
+   narrow shaft to climb, or on weak tiles to break through.
    Touch a sleeping Lucky to wake him and
    set your checkpoint. Land on a turtle to stun it and scatter coins; touching
    one from the side costs a heart. With no hearts left Alex loses a life and
@@ -119,7 +121,10 @@ The app needs Android 8.0+ and an `arm64-v8a` phone or `x86_64` emulator.
    gate and shows **LEVEL COMPLETE!**. Tap the game or press Jump to see the
    results and choose **Next** (if installed), **Replay** or **Viewer**.
    Money and lives carry into the next stage. **Levels** opens the local map
-   picker. After **GAME OVER!**, tap to retry. **Respawn** returns Alex to the last
+   picker, including the bonus stages. In a collection challenge, collect the
+   target number of treasures and visit all secret areas before time runs out.
+   Tap **MENU** to pause, resume, replay or return to the viewer.
+   After **GAME OVER!** or **TRY AGAIN!**, tap to retry. **Respawn** returns Alex to the last
    Lucky without costing a life. Money, coins, and level stars are kept across respawns. **Viewer**
    returns to the inspection view. The original
    terrain/standing preview still works without the additional Play assets.
@@ -128,7 +133,8 @@ The app needs Android 8.0+ and an `arm64-v8a` phone or `x86_64` emulator.
    to return to the last checkpoint (or the stage start) with your inventory.
    Returning after completion reopens the cleared stage so you can select
    **Next**. **New game**, **Replay**, or choosing a stage in **Levels**
-   starts a new run in that folder's save slot. A save cannot be loaded over
+   starts a new run in that folder's save slot. A failed challenge restarts
+   with its original time and inventory. A save cannot be loaded over
    changed MAP/WRF files. The original game folder is never written to.
 
 The [document reader](android/src/main/java/org/alexgordon/terrain/GameFolder.java)
@@ -324,9 +330,11 @@ contact commit `0x414540`
   is `TICKS DIRECTION JUMP`, `move TICKS X Y JUMP BOOST` (directions -1/0/1,
   positive Y is down, jump is an edge, boost is held), `at X Y` (move Alex there) or `shot OUT.png` (save the
   800 x 600 camera view, without the Java HUD), and it prints Alex's position,
-  hearts, lives, money and the exit state after each line.
+  hearts, lives, money, treasure count/goal, secrets, air, exit state and
+  outcome (0 playing, 1 complete, 2 game over, 3 challenge failed) after each line.
 - [Swimming](terrain-core/movement.cpp): waterline quads mark the surface and
-  type 1120 marks air springs. Levels with springs but no surface start submerged.
+  type 1120 marks air springs. Environment 2 starts submerged; a lava
+  border is not a swimmable surface.
   The low swim collision box and four swim clips come from `cat.ini`. The port
   estimates a 40-second air supply and 3x drain while boosting from the recorded
   gauge (4:42-4:56); steering, acceleration and the jump threshold are approximations.
@@ -357,7 +365,7 @@ contact commit `0x414540`
   / `0x47AB93`). The bottom strip follows `[life]`, `[hit]` and `[level]`: the
   lives plate with `x3`, one heart per point of health (17 px apart, measured from
   footage) and the current level plate; **MENU** sits on `shop\menu_botton` as in
-  `Resources.xml` `mnGame` (the button does nothing yet). The phone scales the
+  `Resources.xml` `mnGame` and opens the Android pause dialog. The phone scales the
   overlay uniformly with viewport width and keeps the bottom strip on the bottom
   edge. **LEVEL COMPLETE!** and **GAME OVER!** are the game's own `level_up` /
   `game_over` strings in the `stage` font, centred with the baseline 4 px below
@@ -377,8 +385,9 @@ contact commit `0x414540`
   not verified by playing the Windows game. The port uses a per-tick box overlap
   and its own idle random sequence. **Respawn** is a port shortcut that costs no
   life. [PlaySave](android/src/main/java/org/alexgordon/terrain/PlaySave.java)
-  saves the stage, awake markers, inventory, placed pickups, defeated turtles,
-  elapsed time and completion status. Loose drops and active animations are not saved.
+  saves the stage, awake markers, inventory, placed pickups, defeated enemies,
+  discovered secrets, broken tiles, elapsed time and completion status.
+  Loose drops, temporary bonuses and active animations are not saved.
 - [Scenery](terrain-core/scenery.cpp): Play draws every sprite layer of the map
   in its original order, not just the two terrain layers: sky and underwater
   backdrop, distant treeline and sea, clouds, dunes, palms, signs, bushes and
@@ -455,9 +464,16 @@ contact commit `0x414540`
   list uses the world map's non-bonus type 211 nodes sorted by world and stage
   (properties 160, 161, 164). A partial folder without the world map uses the
   next consecutive stage in the same area if present.
-- The penguins seen in gameplay footage are Trams, the tutorial guide (the eight
-  type-207 markers); their hint bubbles are not drawn. Original menus, sound,
-  later enemy types, special platforms and bonus objectives are not yet covered.
+- The penguin guide (type 207) displays hints from `Resources.xml`, with
+  mobile wording for swimming, ropes and double jumps. The game tracks
+  secret zones (212), fall zones (1126), contact hazards (206), ice, lava and
+  temporary power-ups. Timings and contact rules are approximations.
+- On the tested installation 5-8 refers to a missing `design6/decor/cactus_4`.
+  Android logs and skips absent static foreground decorations only. A missing
+  sprite also used by terrain, actors or another layer is still a load error.
+- The original menus, sound, rolling barrels, crushers, aimed catapults and
+  some enemy attacks and effects remain incomplete. A successful route is not
+  proof of matching difficulty, all pickups or all possible interactions.
 
 To repeat the integration check, set `JAVA_HOME` to your JDK and install
 `Pillow` and `unicorn` into a local Python environment (test-only).
@@ -501,7 +517,7 @@ revision `4` following the literal `MAP_V3.0`, and WRF revision `3`.
 
 | MAP v4 section, in order | Contents |
 | --- | --- |
-| Header | 8-byte magic `MAP_V3.0`, 1-byte revision, 64 bytes of metadata |
+| Header | 8-byte magic `MAP_V3.0`, 1-byte revision, 64 bytes of metadata (environment at byte 9, collection flag at 10, 16-bit seconds at 11) |
 | Body header | 128-byte field, then two 32-bit map dimensions |
 | Definitions | 16-bit count, followed by that many blocks |
 | Instances | Two 16-bit counts, followed by their combined number of blocks. Each block's tag indexes the definitions, starting at zero. |
@@ -509,8 +525,8 @@ revision `4` following the literal `MAP_V3.0`, and WRF revision `3`.
 
 Every block starts with its total 32-bit byte length (including the header)
 and a 16-bit tag. The rest is type-specific. Block boundaries, instance
-references, and end-of-file alignment were checked on all 51 pairs; payload
-meanings and gameplay behavior have not been reconstructed. The two dimensions
+references, and end-of-file alignment were checked on all 51 pairs; only some
+payload meanings and gameplay behaviors are known. The two dimensions
 agree with the span of the first four WRF segments on all 50 numbered maps.
 The world map reports width `3899`, versus a segment span of `3898`.
 
@@ -518,8 +534,8 @@ WRF starts with a 1-byte revision and 32-bit segment count. Each on-disk
 segment is **21 bytes**: `x1, y1, x2, y2, length` as five IEEE-754 binary32
 values, then a one-byte tag. The Windows reader expands this to 24 bytes in
 memory. The interpretation of the coordinates and length is corroborated by
-the endpoints of all 8,534 segments; the meanings of tags `0,1,2,3,6,7,8,9`
-are not established.
+the endpoints of all 8,534 segments. The port treats bit 0 as solid and
+uses bit 3 to associate movable or breakable surfaces with their tiles.
 
 ## Decompilation evidence
 
@@ -548,6 +564,4 @@ The Java format-reader checks did not execute game code.
 | Largest absolute difference between stored and computed segment length | 0.00002823 |
 
 For a reproducible spot check, `map1-1` indexes as `12800 x 3000`, with 128
-definitions, 3,524 instances, 39 layers, and 124 segments. The static terrain
-and initial playable subset are described above. Enemy interactions and
-original camera behavior have not been reconstructed.
+definitions, 3,524 instances, 39 layers, and 124 segments.

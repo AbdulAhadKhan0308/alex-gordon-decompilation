@@ -252,8 +252,11 @@ Map read_map(const Bytes& bytes) {
     Reader r(bytes);
     for (char c : std::string("MAP_V3.0")) if (r.u8() != c) throw std::runtime_error("invalid MAP magic");
     if (r.u8() != 4) throw std::runtime_error("expected MAP revision 4");
-    r.skip(64+128);
     Map m{};
+    m.environment=r.u8();
+    m.collect_all=r.u8()!=0;
+    m.time_limit=r.u16();
+    r.skip(60+128);
     m.width = static_cast<std::int32_t>(r.u32());
     m.height = static_cast<std::int32_t>(r.u32());
     unsigned defs = r.u16();

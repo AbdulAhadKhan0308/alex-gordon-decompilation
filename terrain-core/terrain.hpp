@@ -13,6 +13,8 @@ using LoadData = std::function<Bytes(const std::string& relative_path)>;
 struct Block { std::size_t payload, end; unsigned tag; };
 struct Map {
     int width, height;
+    unsigned environment{}, time_limit{};
+    bool collect_all{};
     unsigned first_count, second_count;
     std::vector<Block> definitions, instances, layers;
 };

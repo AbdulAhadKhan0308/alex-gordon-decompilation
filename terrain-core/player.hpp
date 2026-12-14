@@ -21,7 +21,7 @@ struct Controls {
 struct Water {
     std::optional<float> surface;
     std::vector<Rect> springs;
-    bool submerged() const { return !surface && !springs.empty(); }
+    bool submerged{};
 };
 struct Climb {
     Action pose;
@@ -42,6 +42,7 @@ struct PlatformPlayer {
     Action action=Action::stand;
     int direction=0, jump_ticks=0, phase=0;
     bool air_jump=false, rolling=false;
+    bool ice_boots=false;
     bool grounded=true, face_left=false;
     int boost_ticks=0, boost_total=0;     // stomp rebound thrust (0x41bed0)
     float boost_power=0;
@@ -69,7 +70,8 @@ inline void step_player(PlatformPlayer& player, const std::vector<Segment>& line
     step_player(player,lines,{direction,0,jump_pressed},{});
 }
 // Sweeps a box through the WRF lines (solid and one-way) and slides along what it hits. Returns grounded.
-bool move_body(Point& position, Point& velocity, Rect body, const std::vector<Segment>& lines);
+bool move_body(Point& position, Point& velocity, Rect body, const std::vector<Segment>& lines,
+               bool descend=false);
 // Hero take-hit (0x41d250): knockback, 100 ticks of blinking invulnerability and the [damage] pose.
 // Returns false when the hit is ignored (already invulnerable, dying or winning).
 bool hit_player(PlatformPlayer& player, Point knockback);

@@ -174,6 +174,37 @@ Java_org_alexgordon_terrain_NativeLevel_campaign(JNIEnv* env, jclass, jbyteArray
     return jni<jobjectArray>(env,nullptr,[&] { return strings_of(env,ag::campaign_stages(bytes(env,world))); });
 }
 
+extern "C" JNIEXPORT jobjectArray JNICALL
+Java_org_alexgordon_terrain_NativeLevel_hints(JNIEnv* env, jclass, jlong handle) {
+    return jni<jobjectArray>(env,nullptr,[&] {
+        std::vector<std::string> keys;
+        for (const auto& guide:play(handle).guides) keys.push_back(guide.message);
+        return strings_of(env,keys);
+    });
+}
+
+// A shipped map references absent cactus art. Only static foreground decor may be omitted;
+// actors, terrain and any other uses of the same key must still be present.
+extern "C" JNIEXPORT void JNICALL
+Java_org_alexgordon_terrain_NativeLevel_omitDecoration(JNIEnv* env, jclass, jlong handle, jstring name) {
+    jni<int>(env,0,[&] {
+        auto& g=play(handle);
+        auto& s=scene(handle);
+        const auto key=key_of(env,s,name);
+        for (auto& group:s.start->scenery.front) for (auto& run:group.segments) {
+            auto& tiles=run.tiles;
+            tiles.erase(std::remove_if(tiles.begin(),tiles.end(),[&](const ag::Tile& t) {
+                return t.sprite==key && t.layer=="front" && key.find("/decor/")!=std::string::npos;
+            }),tiles.end());
+        }
+        auto required=ag::game_sprite_keys(*s.start);
+        if (std::find(required.begin(),required.end(),key)!=required.end())
+            throw std::runtime_error("missing required sprite: "+key);
+        g.scenery=s.start->scenery;
+        return 1;
+    });
+}
+
 extern "C" JNIEXPORT void JNICALL
 Java_org_alexgordon_terrain_NativeLevel_put(JNIEnv* env, jclass, jlong handle, jstring name,
                                             jint w, jint h, jintArray rgb, jbyteArray mask) {
@@ -308,8 +339,10 @@ Java_org_alexgordon_terrain_NativeLevel_progress(JNIEnv* env, jclass, jlong hand
                        jint(g.loot.score),jint(g.checkpoints.current),jint(g.lives),jint(g.health),
                        jint(g.outcome),jint(std::min(g.outcome_ticks,1000000)),
                        g.hero.swimming ? 1000*g.hero.air/ag::PlatformPlayer::full_air : -1,
-                       jint(g.hero.grip),jint(g.elapsed_ticks()/100)};
-        return integers(env,values,13);
+                       jint(g.hero.grip),jint(g.elapsed_ticks()/100),jint(g.goal.seconds),
+                       jint(g.goal.required),jint(g.loot.treasure),jint(g.goal.found),jint(g.goal.secrets.size()),
+                       jint(g.hint)};
+        return integers(env,values,jsize(std::size(values)));
     });
 }
 

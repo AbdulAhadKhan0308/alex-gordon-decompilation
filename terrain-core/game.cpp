@@ -1,9 +1,11 @@
 #include "game.hpp"
 #include "map_reader.hpp"
+#include "animation_ini.hpp"
 
 #include <algorithm>
 #include <cmath>
 #include <set>
+#include <stdexcept>
 
 namespace ag {
 namespace {
@@ -17,9 +19,87 @@ Rect hero_box(const PlatformPlayer& p) {
 
 void respawn(Game& g) {
     g.platforms.rider=-1;
+    for (auto& t:g.platforms.items) if (t.kind==Platform::single_use) t.timer=0;
     respawn_player(g.hero,g.checkpoints.respawn_anchor(g.spawn));
     // Port choice: snap like the camera's lock path rather than scrolling back across the level.
     g.camera.snap(camera_target(g.hero));
+}
+
+bool overlaps(Rect a,Rect b) {
+    return a.x<b.x+b.w && b.x<a.x+a.w && a.y<b.y+b.h && b.y<a.y+a.h;
+}
+
+Rect box_of(const Tile& t) {
+    return {int(t.x+t.ox),int(t.y+t.oy),int(t.width),int(t.height)};
+}
+
+void read_zones(Game& g,const Bytes& bytes,const Map& map,const LoadData& load) {
+    g.water.submerged=map.environment==2;
+    g.lava=map.environment==13;
+    g.goal.seconds=int(map.time_limit);
+    bool catapults=false;
+    for (unsigned i=0;i<map.instances.size();++i) {
+        auto b=map.instances[i];
+        switch (map.definitions[b.tag].tag) {
+            case 206: g.hazards.push_back(detail::read_quad(bytes,map,i)); break;
+            case 209: catapults=true; break;
+            case 212: g.goal.secrets.push_back({box_of(detail::read_quad(bytes,map,i))}); break;
+            case 1126: g.fall_zones.push_back(box_of(detail::read_quad(bytes,map,i))); break;
+            case 1120: g.water.springs.push_back(box_of(detail::read_quad(bytes,map,i))); break;
+            case 207: {
+                detail::Reader r(bytes,b.payload,b.end);
+                r.skip(30);
+                std::string key;
+                while (!r.done()) {
+                    auto p=detail::property(r);
+                    if (p.id==97) { p.expect(9); key=p.text; }
+                }
+                if (key.empty()) throw std::runtime_error("missing tutorial reference");
+                g.guides.push_back({detail::placed_anchor(bytes,b,i,"checkpoints"),key});
+                break;
+            }
+        }
+    }
+    if (map.collect_all) {
+        // The catapult challenge asks for 20 coins rather than every possible pickup.
+        g.goal.required=catapults ? 20 : g.loot.total_treasure;
+        if (!g.goal.required || g.goal.required>g.loot.total_treasure)
+            throw std::runtime_error("invalid treasure target");
+    }
+    if (!g.guides.empty()) {
+        detail::AnimationIni ini(load("objects/tutorial/tutorial.ini"),"tutorial",{"default","idle","speak1"});
+        auto animation=[&](const char* name) {
+            return Animation{sprite_key(ini.value("name",name)),ini.integer("frames",name,1),
+                ini.integer("sprx",name),ini.integer("spry",name),ini.integer("time",name,10)/10};
+        };
+        g.guide_idle=animation("idle");
+        g.guide_talk=animation("speak1");
+    }
+}
+
+void check_zones(Game& g,Rect box) {
+    auto& p=g.hero;
+    g.hint=-1;
+    if (p.dying || p.winning) return;
+    for (unsigned i=0;i<g.guides.size();++i) {
+        auto at=g.guides[i].anchor;
+        if (overlaps(box,{int(at.x)-100,int(at.y)-90,200,180})) g.hint=int(i);
+    }
+    for (auto& secret:g.goal.secrets) if (!secret.found && overlaps(box,secret.area)) {
+        secret.found=true;
+        ++g.goal.found;
+    }
+    for (auto zone:g.fall_zones) if (overlaps(box,zone)) {
+        g.outcome=Game::failed;
+        return;
+    }
+    bool damage=g.lava && !g.lava_ticks && box.y+box.h>0;
+    for (const auto& tile:g.hazards) {
+        if (g.lava_ticks && g.lava) continue;
+        auto area=box_of(tile);
+        if (overlaps(box,area)) { damage=true; break; }
+    }
+    if (damage && hit_player(p,{0,-5}) && --g.health<=0) p.dying=true;
 }
 }
 
@@ -56,17 +136,14 @@ Game open_game(const Bytes& bytes, const Map& map, std::vector<Segment> lines, c
     g.exit=read_exit(bytes,map,load("objects/entrance/entrance.ini"));
     g.climbs=read_climbs(bytes,map,g.lines);
     g.platforms=read_platforms(bytes,map,g.lines);
+    read_zones(g,bytes,map,load);
     auto layers=read_scenery_layers(bytes,map);
     // A horizontal waterline spans the whole level, not just the 800-pixel scenery quad.
     // Lava also has a type-203 border; only the water artwork marks a swimmable surface.
     for (const auto& layer:layers) for (const auto& q:layer.quads)
         if (q.type==203 && q.tile.sprite.find("/water/waterline")!=std::string::npos)
             g.water.surface=q.tile.y+q.tile.oy+16;
-    detail::visit_layer_type(bytes,map,"devices",1120,[&](unsigned i,Block) {
-        const auto t=detail::read_quad(bytes,map,i);
-        g.water.springs.push_back({int(t.x+t.ox),int(t.y+t.oy),int(t.width),int(t.height)});
-    });
-    if (g.water.submerged()) {
+    if (g.water.submerged) {
         g.hero.position=g.spawn;
         g.hero.body=g.hero.swim_body;
         g.hero.swimming=true;
@@ -83,7 +160,7 @@ std::vector<std::string> game_sprite_keys(const Game& g) {
     for (unsigned i=0;i<g.hero.animations.size();++i) {
         if (i>=unsigned(Action::vertical) && i<=unsigned(Action::tunnel) &&
             std::none_of(g.climbs.begin(),g.climbs.end(),[i](const Climb& c) { return unsigned(c.pose)==i; })) continue;
-        if (i>=unsigned(Action::swim) && i<unsigned(Action::vertical) && !g.water.surface && !g.water.submerged()) continue;
+        if (i>=unsigned(Action::swim) && i<unsigned(Action::vertical) && !g.water.surface && !g.water.submerged) continue;
         keys.push_back(g.hero.animations[i].sprite);
     }
     for (const auto& c:g.climbs) for (const auto& t:c.pieces) keys.push_back(t.sprite);
@@ -92,6 +169,11 @@ std::vector<std::string> game_sprite_keys(const Game& g) {
         if (platform.kind==Platform::fragile) keys.push_back("objects/crack/crack");
     }
     if (!g.water.springs.empty()) keys.push_back("fx/bubble_big");
+    if (!g.guides.empty()) {
+        keys.push_back(g.guide_idle.sprite);
+        keys.push_back(g.guide_talk.sprite);
+    }
+    for (const auto& hazard:g.hazards) keys.push_back(hazard.sprite);
     for (const auto& c : g.loot.items) keys.push_back(c.sprite);
     for (const auto& c : g.loot.drop_styles) keys.push_back(c.sprite);
     if (!g.checkpoints.markers.empty())
@@ -122,12 +204,17 @@ void step_game(Game& g, Controls input) {
     auto fixed=g.lines.size();
     g.platforms.advance(p,g.lines,g.ticks);
     float previous_y=p.position.y;
+    p.ice_boots=g.ice_ticks>0;
     step_player(p,g.lines,input,g.water,g.climbs);
     g.platforms.land(p,previous_y);
     g.lines.resize(fixed);
     if (!p.air) g.health=0;
-    step_enemies(g.enemies,g.lines,p);
-    auto hit=touch_enemies(g.enemies,p,input.boost && (input.x || input.y));
+    if (g.freeze_ticks) --g.freeze_ticks;
+    if (g.sleep_ticks) --g.sleep_ticks;
+    if (g.lava_ticks) --g.lava_ticks;
+    if (g.ice_ticks) --g.ice_ticks;
+    if (!g.freeze_ticks && !g.sleep_ticks) step_enemies(g.enemies,g.lines,p);
+    auto hit=g.sleep_ticks ? EnemyContact{} : touch_enemies(g.enemies,p,input.boost && (input.x || input.y));
     if (hit.drops) g.loot.drop(hit.at,hit.drops,hit.angle0,hit.angle1,g.enemies.rng);
     if (hit.damage) {
         g.health=std::max(0,g.health-hit.damage);
@@ -135,11 +222,17 @@ void step_game(Game& g, Controls input) {
     }
     g.camera.follow(camera_target(p));
     auto box=hero_box(p);
+    check_zones(g,box);
+    if (g.outcome==Game::failed) return;
     if (!p.dying) {
         g.checkpoints.step(p);
         const auto items=g.loot.collect(box);
         g.lives+=items.lives;
         g.health=std::min(5,g.health+items.hearts);
+        if (items.freeze) g.freeze_ticks=1000;
+        if (items.sleep) g.sleep_ticks=1000;
+        if (items.lava) g.lava_ticks=2000;
+        if (items.ice) g.ice_ticks=2000;
     }
     g.loot.step_loose(g.lines);
     int door=g.exit.state;
@@ -148,6 +241,10 @@ void step_game(Game& g, Controls input) {
     if (door==1 && g.exit.state==2) g.camera.shake(200,2);
     step_scenery(g.scenery,{true,box,p.velocity.x,p.velocity.y});
     if (g.exit.complete) g.outcome=Game::complete;
+    if (g.goal.required && g.loot.treasure>=g.goal.required &&
+        g.goal.found==g.goal.secrets.size() && !p.dying) g.outcome=Game::complete;
+    if (g.goal.seconds && !p.winning && g.outcome==Game::playing &&
+        (g.ticks+1>=std::uint64_t(g.goal.seconds)*100 || p.dying)) g.outcome=Game::failed;
     // 0x4126b0: after [die] the hero loses a life and restarts at the last Lucky with full health.
     if (p.dying && p.finished && ++g.down_ticks>=respawn_delay) {
         g.down_ticks=0;
@@ -162,19 +259,25 @@ void respawn_at_checkpoint(Game& g) {
 }
 
 std::vector<int> save_progress(const Game& start, const Game& game) {
-    const auto& g=game.outcome==Game::game_over ? start : game;
-    std::vector<int> saved={1,int(start.loot.score),start.lives,int(g.loot.score),g.lives,g.health,
+    const auto& g=game.outcome==Game::game_over || game.outcome==Game::failed ? start : game;
+    std::vector<int> saved={2,int(start.loot.score),start.lives,int(g.loot.score),g.lives,g.health,
                             int(g.checkpoints.current),g.elapsed_ticks(),int(g.outcome)};
     for (const auto& marker:g.checkpoints.markers) saved.push_back(marker.clip!=0);
     for (const auto& item:g.loot.items) if (!item.loose) saved.push_back(item.collected);
     for (const auto& enemy:g.enemies.list) saved.push_back(!enemy.active || enemy.state==16);
+    for (const auto& zone:g.goal.secrets) saved.push_back(zone.found);
+    for (const auto& t:g.platforms.items) if (t.kind==Platform::fragile) saved.push_back(t.timer==t.period);
     return saved;
 }
 
 void restore_progress(Game& start, Game& game, const std::vector<int>& saved) {
     const auto count=start.checkpoints.markers.size();
-    if (saved.size()!=9+count+start.loot.items.size()+start.enemies.list.size() ||
-        saved[0]!=1 || saved[1]<0 || saved[2]<=0 || saved[3]<saved[1] || saved[4]<=0 ||
+    const std::size_t old_size=9+count+start.loot.items.size()+start.enemies.list.size();
+    const auto fragile=std::count_if(start.platforms.items.begin(),start.platforms.items.end(),
+                                    [](const Platform& t){ return t.kind==Platform::fragile; });
+    if (saved.empty() || !((saved[0]==1 && saved.size()==old_size) ||
+        (saved[0]==2 && saved.size()==old_size+start.goal.secrets.size()+fragile)) ||
+        saved[1]<0 || saved[2]<=0 || saved[3]<saved[1] || saved[4]<=0 ||
         saved[5]<1 || saved[5]>5 || saved[6]<0 || std::size_t(saved[6])>count || saved[7]<0 ||
         (saved[8]!=Game::playing && saved[8]!=Game::complete) ||
         (saved[6] && saved[8+saved[6]]!=1) ||
@@ -198,6 +301,13 @@ void restore_progress(Game& start, Game& game, const std::vector<int>& saved) {
         if (item.kind==Collectible::coin || item.kind==Collectible::treasure) ++game.loot.treasure;
     }
     for (auto& enemy:game.enemies.list) if (*flag++) enemy.active=false;
+    if (saved[0]>=2) {
+        for (auto& zone:game.goal.secrets) if (*flag++) {
+            zone.found=true;
+            ++game.goal.found;
+        }
+        for (auto& t:game.platforms.items) if (t.kind==Platform::fragile && *flag++) t.timer=t.period;
+    }
     if (game.checkpoints.current) respawn(game);
     if (saved[8]==Game::complete) {
         game.outcome=Game::complete;
@@ -222,6 +332,12 @@ void draw_game(Image& img, Rect view, Game& g, const LoadSprite& load) {
     SceneryActor actor=[&](Image& out, Rect v, const SceneryQuad& q) { draw_exit(out,v,q,g.exit,load); };
     CollectibleSpriteLookup lookup=[&](const std::string& key) { return std::cref(load(key)); };
     draw_scenery(img,view,g.scenery.back,load,{},actor);
+    draw_tiles(img,view,g.hazards,load);
+    for (unsigned i=0;i<g.guides.size();++i) {
+        const auto& a=int(i)==g.hint ? g.guide_talk : g.guide_idle;
+        int frame=int((g.ticks%a.duration_ticks)*a.frames/a.duration_ticks);
+        draw_player_frame(img,view,g.guides[i].anchor,load(a.sprite),a.frames,frame,a.offset_x,a.offset_y,false);
+    }
     g.platforms.draw(img,view,load);
     if (!g.water.springs.empty()) {
         const auto& bubble=load("fx/bubble_big");

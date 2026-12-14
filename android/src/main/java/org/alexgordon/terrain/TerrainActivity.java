@@ -35,6 +35,7 @@ public final class TerrainActivity extends Activity {
     private boolean resumed;
     private NativeLevel level;
     private int generation;
+    private AlertDialog gameDialog;
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
@@ -132,6 +133,7 @@ public final class TerrainActivity extends Activity {
     }
 
     private void releaseLevel() {
+        if (gameDialog!=null) gameDialog.dismiss();
         if (game != null) { game.close(); display.removeView(game); game=null; }
         if (terrain != null) { terrain.stop(); display.removeView(terrain); terrain = null; }
         if (level != null) { NativeLevel old = level; worker.execute(old::close); level = null; }
@@ -139,27 +141,42 @@ public final class TerrainActivity extends Activity {
         alex.setEnabled(false);
     }
 
-    private void chooseLevel(List<String> levels) {
-        if (game==null || !mode.isEnabled()) return;
+    private void showPaused(AlertDialog.Builder builder) {
+        if (game==null || !mode.isEnabled() || gameDialog!=null) return;
         game.pauseGame();
-        new AlertDialog.Builder(this).setTitle("Play a local level")
-                .setItems(levels.toArray(new String[0]),(dialog,i) -> load(folder,null,levels.get(i),null))
-                .setOnCancelListener(dialog -> { if (resumed && game!=null) game.resumeGame(); })
-                .show();
+        gameDialog=builder.create();
+        gameDialog.setOnDismissListener(dialog -> {
+            gameDialog=null;
+            if (resumed && game!=null && mode.isEnabled()) game.resumeGame();
+        });
+        gameDialog.show();
+    }
+
+    private void pauseMenu() {
+        if (game==null || !mode.isEnabled()) return;
+        game.saveNow();
+        showPaused(new AlertDialog.Builder(this).setTitle("Paused")
+                .setPositiveButton("Resume",null)
+                .setNegativeButton("Replay",(dialog,which) -> game.replay())
+                .setNeutralButton("Viewer",(dialog,which) -> load(folder,null,null,null)));
+    }
+
+    private void chooseLevel(List<String> levels) {
+        showPaused(new AlertDialog.Builder(this).setTitle("Play a local level")
+                .setItems(levels.toArray(new String[0]),(dialog,i) -> load(folder,null,levels.get(i),null)));
     }
 
     private void complete(String stage,String next,NativeLevel.Progress progress) {
         if (game==null || !mode.isEnabled()) return;
-        game.pauseGame();
         AlertDialog.Builder result=new AlertDialog.Builder(this).setTitle("Level "+stage+" complete!")
                 .setMessage("Money: "+progress.score+"\nCoins: "+progress.coins+" / "+progress.totalCoins+
                         "\nStars: "+progress.starCount()+" / "+Integer.bitCount(progress.starSlots)+
+                        "\nSecrets: "+progress.secrets+" / "+progress.totalSecrets+
                         "\nTime: "+progress.seconds+" s")
-                .setNegativeButton("Replay",(dialog,which) -> { game.replay(); game.resumeGame(); })
-                .setNeutralButton("Viewer",(dialog,which) -> load(folder,null,null,null))
-                .setOnCancelListener(dialog -> { if (resumed && game!=null) game.resumeGame(); });
+                .setNegativeButton("Replay",(dialog,which) -> game.replay())
+                .setNeutralButton("Viewer",(dialog,which) -> load(folder,null,null,null));
         if (next!=null) result.setPositiveButton("Next: "+next,(dialog,which) -> load(folder,null,next,progress));
-        result.show();
+        showPaused(result);
     }
 
     private PlaySave saveFor(Uri uri) { return new PlaySave(getSharedPreferences(PREFS,MODE_PRIVATE),uri); }
@@ -180,16 +197,17 @@ public final class TerrainActivity extends Activity {
                 GameFolder source = new GameFolder(getContentResolver(),uri);
                 List<String> stages=play ? source.stages() : Collections.emptyList();
                 String next=play ? source.next(stage,stages) : null;
-                PlayHud hud=play ? source.loadHud(stage) : null;
                 NativeLevel opened=play ? source.load(stage,true,previousLevel) : source.load();
                 int[] bounds;
                 float[] player;
+                PlayHud hud;
                 try {
                     if (restore) save.restore(stage,opened);
+                    hud=play ? source.loadHud(stage,opened) : null;
                     bounds=opened.bounds();
                     player=opened.playerAnchor();
                 }
-                catch (IOException e) { opened.close(); throw e; }
+                catch (IOException | SecurityException | IllegalArgumentException e) { opened.close(); throw e; }
                 runOnUiThread(() -> {
                     if (ticket != generation) { opened.close(); return; }
                     try {
@@ -222,10 +240,11 @@ public final class TerrainActivity extends Activity {
                         game = new PlaySurface(this,opened,hud,stage,save,worker,status::setText,
                                 p -> status.setText(p.outcome==NativeLevel.COMPLETE ? "Level "+stage+" complete! Tap to continue." :
                                         p.outcome==NativeLevel.GAME_OVER ? "Game over. Tap the game to try again." :
+                                        p.outcome==NativeLevel.FAILED ? "Challenge failed. Tap to retry." :
                                         "Level "+stage+"  |  Coins: "+p.coins+"/"+p.totalCoins+
                                         (p.swimming() ? "  |  Oxygen: "+p.airPermille/10+"%" :
                                          p.checkpoint==0 ? "" : "  |  Checkpoint "+p.checkpoint)),
-                                p -> complete(stage,next,p));
+                                p -> complete(stage,next,p),this::pauseMenu);
                         display.addView(game);
                         alex.setEnabled(true);
                         alex.setOnClickListener(v -> game.requestRespawn());
@@ -258,7 +277,7 @@ public final class TerrainActivity extends Activity {
     @Override protected void onResume() {
         super.onResume();
         resumed=true;
-        if (game!=null) game.resumeGame();
+        if (game!=null && gameDialog==null && mode.isEnabled()) game.resumeGame();
     }
 
     @Override protected void onPause() {

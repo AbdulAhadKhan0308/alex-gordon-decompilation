@@ -220,6 +220,7 @@ int main(int argc, char** argv) {
                 const auto& p=game.hero;
                 std::cout<<"tick "<<game.ticks<<" alex "<<p.position.x<<","<<p.position.y<<" hearts "<<game.health
                          <<" lives "<<game.lives<<" money "<<game.loot.score<<" stars "<<game.loot.stars
+                         <<" treasure "<<game.loot.treasure<<"/"<<game.goal.required<<" secrets "<<game.goal.found
                          <<" checkpoint "<<game.checkpoints.current<<" grounded "<<p.grounded
                          <<" grip "<<p.grip<<" swimming "<<p.swimming<<" air "<<p.air<<" exit "<<game.exit.state
                          <<" outcome "<<int(game.outcome)<<"\n";

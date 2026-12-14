@@ -7,6 +7,9 @@ import android.graphics.BitmapFactory;
 import android.net.Uri;
 import android.provider.DocumentsContract;
 import android.provider.DocumentsContract.Document;
+import android.util.Xml;
+import android.util.Log;
+import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
@@ -18,6 +21,8 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.regex.Pattern;
+import org.xmlpull.v1.XmlPullParser;
+import org.xmlpull.v1.XmlPullParserException;
 
 /** Only reads the user-selected tree; document IDs are opaque and not filesystem paths. */
 final class GameFolder {
@@ -187,7 +192,39 @@ final class GameFolder {
         } finally { color.recycle(); }
     }
 
-    PlayHud loadHud(String stage) throws IOException {
+    private String[] guideText(String[] ids) throws IOException {
+        String[] messages=new String[ids.length];
+        if (ids.length==0) return messages;
+        Map<String,String> hints=new HashMap<>();
+        // This distribution declares UTF-8 but includes Windows-1252 bytes in its string table.
+        XmlPullParser xml=Xml.newPullParser();
+        try {
+            xml.setInput(new ByteArrayInputStream(read("resources.xml",false)),"windows-1252");
+            for (int tag=xml.next();tag!=XmlPullParser.END_DOCUMENT;tag=xml.next()) {
+                if (tag!=XmlPullParser.START_TAG || !"STRING_MODULE".equals(xml.getName())) continue;
+                String message=xml.getAttributeValue(null,"text");
+                String key=xml.nextText().trim();
+                if (key.startsWith("tu_") && message!=null) hints.put(key,message);
+            }
+        } catch (XmlPullParserException e) {
+            throw new IOException("Cannot read tutorial strings in Resources.xml",e);
+        }
+        hints.put("tu_water","Swim with Left, Right, Up and Down. Move up to breathe.");
+        hints.put("tu_water_jump","Swim up to the surface, then press Jump to leave the water.");
+        hints.put("tu_water_hit","Hold Boost while swimming to defeat fish. It uses more air.");
+        hints.put("tu_vertical_rope","Grab a rope in the air. Climb with Up and Down. Swing with Left and Right.");
+        hints.put("tu_vertical_rope1","Press Jump to leap from a hanging rope.");
+        hints.put("tu_horizont_rope","Use Left and Right to move across a rope.");
+        hints.put("tu_horizont_rope1","Press Down to drop from the rope, or Jump to leap from it.");
+        hints.put("tu_doublejump","Press Jump a second time in the air for extra height.");
+        for (int i=0;i<ids.length;i++) {
+            messages[i]=hints.get(ids[i]);
+            if (messages[i]==null) throw new IOException("Missing hint: "+ids[i]);
+        }
+        return messages;
+    }
+
+    PlayHud loadHud(String stage,NativeLevel level) throws IOException {
         PlayHud.Art art=new PlayHud.Art();
         art.money=hudSprite("images/gamemenu/score.gif");
         art.stars=hudSprite("images/gamemenu/stars.jpg");
@@ -198,6 +235,11 @@ final class GameFolder {
         art.oxygenBack=hudSprite("images/gamemenu/oxigen_empty.jpg");
         // The shipped fill mask spells oxygen differently from the colour plane.
         art.oxygenFill=hudSprite("images/gamemenu/oxigen_full.jpg","images/gamemenu/_oxygen_full");
+        art.hints=guideText(level.hints());
+        if (art.hints.length!=0) art.hintPlate=hudSprite("images/gamemenu/tutwindow.gif");
+        NativeLevel.Progress progress=level.progress();
+        if (progress.limit>0) art.time=hudSprite("images/gamemenu/time.jpg");
+        if (progress.required>0) art.treasure=hudSprite("images/gamemenu/treasures.jpg");
         art.font=new BitmapFont(read("images/font/posterbodonibt.txt",false),hudSprite("images/font/posterbodonibt.gif"));
         art.banner=new BitmapFont(read("images/font/stage.txt",false),hudSprite("images/font/stage.gif"));
         return new PlayHud(art,stage);
@@ -220,7 +262,11 @@ final class GameFolder {
                     byte[] gif = read(key + ".gif", true);
                     if (gif != null) { gifTexture(level, key, gif); continue; }
                     // A few sprites exist only as TGA (door pupils, gate sheen, water caustics).
-                    level.textureTga(key, read(key + ".tga", false), mask);
+                    byte[] tga=read(key+".tga",play && key.contains("/decor/"));
+                    if (tga==null) {
+                        level.omitDecoration(key);
+                        Log.w("GameFolder","Missing foreground decoration in "+stage+": "+key);
+                    } else level.textureTga(key,tga,mask);
                     continue;
                 }
                 Bitmap bitmap=decode(jpeg, key + ".jpg");

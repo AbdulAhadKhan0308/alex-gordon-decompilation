@@ -37,6 +37,7 @@ public class ViewerTest {
 
     public static class FilesProvider extends ContentProvider {
         private File root;
+        private String hiddenFile;
         @Override public boolean onCreate() {
             String data = System.getProperty("terrain.data");
             if (data == null || data.isEmpty()) throw new IllegalArgumentException("Supply -PterrainData=<data folder>");
@@ -52,6 +53,7 @@ public class ViewerTest {
             File[] children = file(uri).listFiles();
             if (children == null) throw new IllegalArgumentException("Missing fixture folder: "+file(uri));
             for (File child : children) {
+                if (child.getName().equalsIgnoreCase(hiddenFile)) continue;
                 String id = "id:" + root.toPath().relativize(child.toPath()).toString();
                 c.addRow(new Object[]{id,child.getName().toUpperCase(Locale.ROOT)});
             }
@@ -72,6 +74,48 @@ public class ViewerTest {
         Bitmap pixels = Bitmap.createBitmap(view.getWidth(),view.getHeight(),Bitmap.Config.ARGB_8888);
         view.draw(new Canvas(pixels));
         return pixels;
+    }
+
+    @Test public void missingDecorationSharedWithBackgroundIsRequired() {
+        Context ctx=RuntimeEnvironment.getApplication();
+        FilesProvider provider=Robolectric.buildContentProvider(FilesProvider.class).create(AUTH).get();
+        provider.hiddenFile="palm2.jpg";
+        GameFolder folder=new GameFolder(ctx.getContentResolver(),DocumentsContract.buildTreeDocumentUri(AUTH,"id:"));
+        IOException error=assertThrows(IOException.class,() -> {
+            try (NativeLevel ignored=folder.load("1-1",true,null)) { fail("Loaded without a required palm"); }
+        });
+        assertTrue(error.getMessage(),error.getMessage().contains("missing required sprite: design1/decor/palm2"));
+    }
+
+    @Test public void openAndDrawLocalCourses() throws Exception {
+        Context ctx=RuntimeEnvironment.getApplication();
+        Robolectric.buildContentProvider(FilesProvider.class).create(AUTH);
+        GameFolder folder=new GameFolder(ctx.getContentResolver(),DocumentsContract.buildTreeDocumentUri(AUTH,"id:"));
+        java.util.List<String> levels=folder.stages();
+        assertTrue(levels.contains("1-1") && levels.contains("1-2"));
+        int challenges=0;
+        for (String id:levels) {
+            try (NativeLevel level=folder.load(id,true,null)) {
+                PlayHud hud=folder.loadHud(id,level);
+                level.advance(10,0,0,false,false);
+                NativeLevel.Progress p=level.progress();
+                if (p.required>0) {
+                    assertTrue(id,p.limit>0);
+                    ++challenges;
+                }
+                int w=412,h=540;
+                int[] origin=level.cameraView(w,h);
+                Bitmap frame=Bitmap.createBitmap(w,h,Bitmap.Config.ARGB_8888);
+                try {
+                    frame.setPixels(level.render(origin[0],origin[1],w,h),0,w,0,0,w,h);
+                    hud.draw(new Canvas(frame),w,h,p);
+                    assertTrue("No terrain at "+id,Color.alpha(frame.getPixel(w/2,h/2))>0);
+                } finally { frame.recycle(); }
+            } catch (IOException e) {
+                throw new IOException("Loading "+id+": "+e.getMessage(),e);
+            }
+        }
+        System.out.println("Rendered "+levels.size()+" installed stages, including "+challenges+" collection challenges.");
     }
 
     @Test public void readLocalAssetsRenderReferencePairAndDrag() throws Exception {

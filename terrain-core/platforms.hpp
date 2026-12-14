@@ -4,13 +4,14 @@
 
 namespace ag {
 struct Platform {
-    enum Kind { lift, spring, falling, fragile } kind;
+    enum Kind { lift, spring, falling, fragile, single_use } kind;
     Tile tile;
     Point origin{}, travel{}, impulse{};
     float width{}, stretch{}, thrust{}, inset{};
     std::vector<Segment> surfaces;
     int period{}, pause{}, offset{}, timer{};
     float top() const { return tile.y+tile.oy+inset; }
+    bool broken() const { return (kind==fragile || kind==single_use) && timer>=period; }
 };
 
 struct Platforms {
