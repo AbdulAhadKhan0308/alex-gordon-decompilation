@@ -10,12 +10,19 @@ import android.provider.DocumentsContract.Document;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Comparator;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.regex.Pattern;
 
 /** Only reads the user-selected tree; document IDs are opaque and not filesystem paths. */
 final class GameFolder {
+    static final String FIRST="1-1";
+    private static final Pattern STAGE=Pattern.compile("[1-9][0-9]?-[1-9][0-9]?");
     private final ContentResolver resolver;
     private final Uri tree;
     private final Map<String, Map<String, String>> directories = new HashMap<>();
@@ -69,7 +76,39 @@ final class GameFolder {
         }
     }
 
-    NativeLevel load() throws IOException { return load(false); }
+    NativeLevel load() throws IOException { return load(FIRST,false,null); }
+
+    List<String> stages() throws IOException {
+        String maps=children(DocumentsContract.getTreeDocumentId(tree)).get("maps");
+        if (maps==null) throw new IOException("Missing maps directory");
+        Map<String,String> files=children(maps);
+        List<String> levels=new ArrayList<>();
+        for (String name:files.keySet()) {
+            if (!name.startsWith("map") || !name.endsWith(".map") || name.length()<=7) continue;
+            String id=name.substring(3,name.length()-4);
+            if (STAGE.matcher(id).matches() && files.containsKey("map"+id+".wrf")) levels.add(id);
+        }
+        levels.sort(Comparator.comparingInt(id -> {
+            int dash=id.indexOf('-');
+            return 100*Integer.parseInt(id.substring(0,dash))+Integer.parseInt(id.substring(dash+1));
+        }));
+        return levels;
+    }
+
+    String next(String id, List<String> available) throws IOException {
+        byte[] world=read("maps/map.map",true);
+        String next;
+        if (world==null) {
+            int dash=id.indexOf('-');
+            next=id.substring(0,dash+1)+(Integer.parseInt(id.substring(dash+1))+1);
+        } else {
+            List<String> campaign=Arrays.asList(NativeLevel.campaign(world));
+            int i=campaign.indexOf(id);
+            if (i<0 || i+1>=campaign.size()) return null;
+            next=campaign.get(i+1);
+        }
+        return available.contains(next) ? next : null;
+    }
 
     private static String maskPath(String path) {
         int split=path.lastIndexOf('/')+1;
@@ -94,9 +133,12 @@ final class GameFolder {
 
     // Interface sprites have a grayscale companion `_name` (GIF or JPEG, not always the colour's format).
     private Bitmap hudSprite(String path) throws IOException {
+        return hudSprite(path,maskPath(path.substring(0,path.lastIndexOf('.'))));
+    }
+
+    private Bitmap hudSprite(String path,String stem) throws IOException {
         Bitmap color=decode(path);
         try {
-            String stem=maskPath(path.substring(0,path.lastIndexOf('.')));
             String found=null;
             byte[] bytes=null;
             for (String ext : new String[]{path.substring(path.lastIndexOf('.')),".gif",".jpg"}) {
@@ -144,7 +186,7 @@ final class GameFolder {
         } finally { color.recycle(); }
     }
 
-    PlayHud loadHud() throws IOException {
+    PlayHud loadHud(String stage) throws IOException {
         PlayHud.Art art=new PlayHud.Art();
         art.money=hudSprite("images/gamemenu/score.gif");
         art.stars=hudSprite("images/gamemenu/stars.jpg");
@@ -152,19 +194,24 @@ final class GameFolder {
         art.livesStrip=hudSprite("images/gamemenu/downitams_left.jpg");
         art.levelPlate=hudSprite("images/gamemenu/downitams_right.jpg");
         art.heart=hudSprite("images/gamemenu/heart.gif");
+        art.oxygenBack=hudSprite("images/gamemenu/oxigen_empty.jpg");
+        // The shipped fill mask spells oxygen differently from the colour plane.
+        art.oxygenFill=hudSprite("images/gamemenu/oxigen_full.jpg","images/gamemenu/_oxygen_full");
         art.font=new BitmapFont(read("images/font/posterbodonibt.txt",false),hudSprite("images/font/posterbodonibt.gif"));
         art.banner=new BitmapFont(read("images/font/stage.txt",false),hudSprite("images/font/stage.gif"));
-        return new PlayHud(art,"1-1");
+        return new PlayHud(art,stage);
     }
 
-    NativeLevel load(boolean play) throws IOException {
-        byte[] map = read("maps/map1-1.map", false);
-        byte[] wrf = read("maps/map1-1.wrf", !play);
+    NativeLevel load(String stage,boolean play,NativeLevel.Progress previous) throws IOException {
+        if (!STAGE.matcher(stage).matches()) throw new IOException("Invalid stage: "+stage);
+        String stem="maps/map"+stage;
+        byte[] map = read(stem+".map", false);
+        byte[] wrf = read(stem+".wrf", !play);
         byte[] ini = wrf == null ? null : read("objects/hero/cat.ini", false);
         NativeLevel level = new NativeLevel(map, wrf, ini, play ? read("objects/bonus/bonus.ini",false) : null,
                 play ? read("objects/checkpoint/checkpoint.ini",false) : null,
                 play ? read("objects/turtle/turtle.ini",false) : null,
-                play ? read("objects/entrance/entrance.ini",false) : null);
+                play ? read("objects/entrance/entrance.ini",false) : null,previous);
         boolean complete = false;
         try {
             for (String key : level.spriteKeys()) {

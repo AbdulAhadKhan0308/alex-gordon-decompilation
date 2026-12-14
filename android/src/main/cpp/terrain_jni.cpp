@@ -108,36 +108,34 @@ const ag::Image& play_frame(Scene& s, jint x, jint y, jint w, jint h) {
 extern "C" JNIEXPORT jlong JNICALL
 Java_org_alexgordon_terrain_NativeLevel_open(JNIEnv* env, jclass, jbyteArray map, jbyteArray wrf, jbyteArray ini,
                                            jbyteArray bonus, jbyteArray checkpoint, jbyteArray turtle,
-                                           jbyteArray entrance) {
+                                           jbyteArray entrance, jint money, jint lives) {
     return jni<jlong>(env, 0, [&] {
         auto data = bytes(env, map);
         auto s = std::make_unique<Scene>();
         auto index = ag::read_map(data);
-        s->tiles = ag::read_terrain(data, index);
-        for (const auto& tile : s->tiles) s->keys.insert(tile.sprite);
         bool playing=bonus || checkpoint || turtle || entrance;
-        if (wrf || ini) {
-            auto lines=ag::read_wrf(bytes(env,wrf));
-            auto cat=bytes(env,ini);
-            s->player = ag::standing_player(ag::read_player_spawn(data,index),lines,cat);
-            s->keys.insert(s->player->sprite);
-            if (playing) {
-                s->start=ag::open_game(data,index,std::move(lines),
-                                       {cat,bytes(env,bonus),bytes(env,checkpoint),bytes(env,turtle),bytes(env,entrance)});
-                for (const auto& k : ag::game_sprite_keys(*s->start)) s->keys.insert(k);
-                s->game=s->start;
+        if (playing) {
+            if (money<0 || lives<=0) throw std::runtime_error("invalid starting inventory");
+            s->start=ag::open_game(data,index,ag::read_wrf(bytes(env,wrf)),
+                                   {bytes(env,ini),bytes(env,bonus),bytes(env,checkpoint),bytes(env,turtle),bytes(env,entrance)});
+            s->start->loot.score=unsigned(money);
+            s->start->lives=lives;
+            for (const auto& k : ag::game_sprite_keys(*s->start)) s->keys.insert(k);
+            s->game=s->start;
+        } else {
+            s->tiles = ag::read_terrain(data, index);
+            for (const auto& tile : s->tiles) s->keys.insert(tile.sprite);
+            if (wrf || ini) {
+                s->player=ag::standing_player(ag::read_player_spawn(data,index),ag::read_wrf(bytes(env,wrf)),bytes(env,ini));
+                s->keys.insert(s->player->sprite);
             }
-        } else if (playing) {
-            throw std::runtime_error("Play needs level collision and hero data");
         }
         return reinterpret_cast<jlong>(s.release());
     });
 }
 
-extern "C" JNIEXPORT jobjectArray JNICALL
-Java_org_alexgordon_terrain_NativeLevel_keys(JNIEnv* env, jclass, jlong handle) {
-    return jni<jobjectArray>(env, nullptr, [&]() -> jobjectArray {
-        const auto& keys = scene(handle).keys;
+namespace {
+template<class Keys> jobjectArray strings_of(JNIEnv* env, const Keys& keys) {
         auto strings = env->FindClass("java/lang/String");
         if (!strings) return nullptr;
         auto result = env->NewObjectArray(static_cast<jsize>(keys.size()), strings, nullptr);
@@ -151,7 +149,17 @@ Java_org_alexgordon_terrain_NativeLevel_keys(JNIEnv* env, jclass, jlong handle) 
             if (env->ExceptionCheck()) return nullptr;
         }
         return result;
-    });
+}
+}
+
+extern "C" JNIEXPORT jobjectArray JNICALL
+Java_org_alexgordon_terrain_NativeLevel_keys(JNIEnv* env, jclass, jlong handle) {
+    return jni<jobjectArray>(env,nullptr,[&] { return strings_of(env,scene(handle).keys); });
+}
+
+extern "C" JNIEXPORT jobjectArray JNICALL
+Java_org_alexgordon_terrain_NativeLevel_campaign(JNIEnv* env, jclass, jbyteArray world) {
+    return jni<jobjectArray>(env,nullptr,[&] { return strings_of(env,ag::campaign_stages(bytes(env,world))); });
 }
 
 extern "C" JNIEXPORT void JNICALL
@@ -196,7 +204,8 @@ Java_org_alexgordon_terrain_NativeLevel_putTga(JNIEnv* env, jclass, jlong handle
 extern "C" JNIEXPORT jintArray JNICALL
 Java_org_alexgordon_terrain_NativeLevel_world(JNIEnv* env, jclass, jlong handle) {
     return jni<jintArray>(env,nullptr,[&] {
-        const auto r=ag::bounds(scene(handle).tiles);
+        const auto& s=scene(handle);
+        const auto r=s.game ? ag::Rect{-s.game->map_w/2,-s.game->map_h/2,s.game->map_w,s.game->map_h} : ag::bounds(s.tiles);
         const jint v[]={r.x,r.y,r.w,r.h};
         return integers(env,v,4);
     });
@@ -207,8 +216,8 @@ Java_org_alexgordon_terrain_NativeLevel_anchor(JNIEnv* env, jclass, jlong handle
     return jni<jfloatArray>(env,nullptr,[&] {
         const auto& s=scene(handle);
         const auto& player=s.player;
-        auto result=env->NewFloatArray(player ? 2 : 0);
-        if (result && player) {
+        auto result=env->NewFloatArray((player || s.game) ? 2 : 0);
+        if (result && (player || s.game)) {
             const auto xy0=s.game ? s.game->hero.position : player->rest;
             const jfloat xy[]={xy0.x,xy0.y};
             env->SetFloatArrayRegion(result,0,2,xy);
@@ -218,11 +227,12 @@ Java_org_alexgordon_terrain_NativeLevel_anchor(JNIEnv* env, jclass, jlong handle
 }
 
 extern "C" JNIEXPORT jint JNICALL
-Java_org_alexgordon_terrain_NativeLevel_step(JNIEnv* env, jclass, jlong handle, jint ticks, jint direction, jboolean jump) {
+Java_org_alexgordon_terrain_NativeLevel_step(JNIEnv* env, jclass, jlong handle, jint ticks, jint x, jint y,
+                                             jboolean jump, jboolean boost) {
     return jni<jint>(env,0,[&] {
         auto& g=play(handle);
         if (ticks<0 || ticks>12) throw std::runtime_error("invalid Play tick batch");
-        for (int i=0;i<ticks;i++) ag::step_game(g,direction,i==0 && jump);
+        for (int i=0;i<ticks;i++) ag::step_game(g,{x,y,i==0 && jump,boost!=0});
         return static_cast<jint>(g.loot.score);
     });
 }
@@ -261,8 +271,10 @@ Java_org_alexgordon_terrain_NativeLevel_progress(JNIEnv* env, jclass, jlong hand
         const auto& g=play(handle);
         jint values[]={jint(g.loot.coins),jint(g.loot.total_coins),jint(g.loot.stars),jint(g.loot.star_slots),
                        jint(g.loot.score),jint(g.checkpoints.current),jint(g.lives),jint(g.health),
-                       jint(g.outcome),jint(std::min(g.outcome_ticks,1000000))};
-        return integers(env,values,10);
+                       jint(g.outcome),jint(std::min(g.outcome_ticks,1000000)),
+                       g.hero.swimming ? 1000*g.hero.air/ag::PlatformPlayer::full_air : -1,
+                       jint(g.hero.grip),jint(g.ticks/100)};
+        return integers(env,values,13);
     });
 }
 

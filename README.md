@@ -1,11 +1,12 @@
 # Alex Gordon level formats and terrain renderer
 
-The Android app has a terrain inspector and a playable level 1: run, jump,
-collect coins and level stars, wake Lucky to set a checkpoint, stomp or avoid
-the turtles, and finish the level at the exit door. It uses the original files
+The Android app has a terrain inspector and a local level player: run, jump,
+swim, climb ropes, collect items, wake Lucky to set a checkpoint, stomp or avoid
+the turtles, and finish at the exit door. It uses the original files
 you select, not bundled artwork. The Windows inspector and Android use the
 same C++ core. The Java reference reader is for verification only.
-Menus, the level-end statistics dialog, sound and the later levels are not ported yet.
+There are input-only completion checks for 1-1 and 1-2. Other numbered maps can be
+selected for testing, but loading them does not mean their mechanics are complete.
 
 This repository tracks source, tests, and the Gradle wrapper. Build products
 and rendered images stay local; supply the original game data separately.
@@ -39,7 +40,7 @@ local assets and, when needed, the configured `rea` MCP server. The main chat
 compares both reports, implements the feature, and runs the Android checks.
 These profiles do not start background processes or change any permissions.
 
-## Android: inspect or play level 1
+## Android: inspect or play local levels
 
 The [Android viewer](android/) reads the original map and JPEG/TGA textures
 from a folder you choose. It links the same C++17 `terrain_core` through
@@ -83,27 +84,39 @@ The app needs Android 8.0+ and an `arm64-v8a` phone or `x86_64` emulator.
    storage or network permissions and bundles no game assets.
 5. To **Play level 1**, also supply the following files from your installation:
    - Under `objects\hero\normal`: `run`, `jump_up`, `jump_down`, `idle3_in`
-     (the hit pose), `death` and `victory`, each as a `.jpg` plus its
+     (the hit pose), `death`, `victory`, `swim`, `water_idle` and `water_idle_in`, each as a `.jpg` plus its
      corresponding `_<name>.tga` mask.
-   - Under `objects\bonus`: `bonus.ini` and the `coin_small`, `coin_big` and
+   - Under `objects\bonus`: `bonus.ini` and the `coin_small`, `coin_big`, `life`, `hit` and
      `superstar` sheets, each as a `.jpg` and its `_<name>.tga` mask.
    - Under `images\gamemenu`: `score.gif`, `stars.jpg`, `downitams_left.jpg`,
      `downitams_right.jpg` and `heart.gif`, each with its `_<name>` mask.
+     Include `oxigen_empty.jpg`, `_oxigen_empty.gif`, `oxigen_full.jpg` and
+     `_oxygen_full.gif` (the spellings differ).
      Under `shop`: `menu_botton.jpg` and `_menu_botton.gif`. Under `images\font`:
      `PosterBodoniBT` and `stage`, each as `.txt`, `.gif` and `_<name>.gif`.
    - Copy these folders whole: `objects\checkpoint`, `objects\turtle`,
      `objects\entrance` and `fx` (the water caustics and the exit's TGA-only art).
    - For the scenery, copy these folders: `design1\water`, `design1\decor`,
      `design2\decor`, `design3\decor`, `design6\decor` and `objects\other`.
-     If you already copied `data` in full, no additional files are needed.
+   - For 1-2 include `maps\map1-2.map`, `maps\map1-2.wrf`, `design3\rope.jpg`,
+     `design3\_rope.tga`, the full `objects\hero\normal` and `objects\bonus` folders,
+     and the evening scenery in the folders above. Prefer copying `data` in
+     full, including `maps\map.map` for the main campaign order.
+
    Hold **Left** or **Right**, then tap **Jump**. On a PC emulator the arrow
-   keys (or A/D) and Space also work. Touch a sleeping Lucky to wake him and
+   keys (or WASD) and Space also work. In water steer with all four directions,
+   hold **Boost** (Ctrl) to swim faster, and use **Jump** near the surface
+   to leave the water. Climb a vertical rope with **Up/Down**, swing with
+   **Left/Right**, and jump off. Use **Down** to release a horizontal rope.
+   Touch a sleeping Lucky to wake him and
    set your checkpoint. Land on a turtle to stun it and scatter coins; touching
    one from the side costs a heart. With no hearts left Alex loses a life and
    restarts at the last Lucky with four hearts; the third lost life ends the game.
    Walking into the stone door at the end raises the flag, opens the crystal
-   gate and shows **LEVEL COMPLETE!**. After that, or **GAME OVER!**, tap the
-   game (or Jump) to play the level again. **Respawn** returns Alex to the last
+   gate and shows **LEVEL COMPLETE!**. Tap the game or press Jump to see the
+   results and choose **Next** (if installed), **Replay** or **Viewer**.
+   Money and lives carry into the next stage. **Levels** opens the local map
+   picker. After **GAME OVER!**, tap to retry. **Respawn** returns Alex to the last
    Lucky without costing a life. Money, coins, and level stars are kept across respawns. **Viewer**
    returns to the inspection view. Each Play session starts over. The original
    terrain/standing preview still works without the additional Play assets.
@@ -123,7 +136,7 @@ frame. On the `AlexTerrain_API35` emulator, holding Right went from about 25 fps
 (56% janky frames) to 60 fps (0.8% janky). An 800 x 600 frame takes about 9 ms on
 this PC's CPU, and a phone-sized one about 4 ms.
 
-**Device verification:** choose the original data folder once and wait for
+**Device verification:** supply both 1-1 and 1-2, choose the data folder once and wait for
 the terrain to appear, then run:
 
 ```powershell
@@ -144,8 +157,10 @@ lands on the first turtle, and the later jumps allow for the rebound), checks pi
 from the sleep/wake sheets, retries at `(-1960,-560)` and lands at `y=-513`.
 From there it hops over the second turtle to the shelf holding the star at `(-543,-613)`, checks the
 HUD numeral and retries without collecting it twice. It then runs into that
-turtle's side and expects exactly one lost heart, restarts the level, and checks
-that the **LEVEL COMPLETE!** banner is drawn where the footage shows it. A desktop
+turtle's side and expects exactly one lost heart. The final checks play from spawn
+through both pools and the exit, check the real completion banner, transfer the
+inventory into 1-2, then cross the vertical, horizontal and diagonal ropes and
+finish at its door. No debug positioning or forced victories are used. A desktop
 JVM/Android framework simulation is a separate check; it does not prove the
 APK ran on a phone.
 
@@ -290,23 +305,32 @@ contact commit `0x414540`
   narrow-phase contact, response and integration blocks for **140 ticks** on the
   starting floor. It compares horizontal/vertical position and velocity, reversal,
   a 193.497-unit single-jump rise, landing and release. This is not a recorded
-  playthrough, nor proof of parity for every slope or corner. Double jump, swimming
-  and crouching are not implemented.
+  playthrough, nor proof of parity for every slope or corner.
   To inspect a custom route, `terrain trace DATA_DIR MAP_FILE` reads one
   `direction jump` pair per tick on stdin (`-1/0/1`, `0/1`). It prints
   `x y vx vy grounded action frame facing_left`; it does not change saves.
   `terrain play DATA_DIR MAP_FILE` runs the full Play tick instead: each stdin line
-  is `TICKS DIRECTION JUMP`, `at X Y` (move Alex there) or `shot OUT.png` (save the
+  is `TICKS DIRECTION JUMP`, `move TICKS X Y JUMP BOOST` (directions -1/0/1,
+  positive Y is down, jump is an edge, boost is held), `at X Y` (move Alex there) or `shot OUT.png` (save the
   800 x 600 camera view, without the Java HUD), and it prints Alex's position,
   hearts, lives, money and the exit state after each line.
-- [Collectibles](terrain-core/collectibles.cpp): the `coins` layer contains 148 small
+- [Swimming](terrain-core/movement.cpp): waterline quads mark the surface and
+  type 1120 marks air springs. Levels with springs but no surface start submerged.
+  The low swim collision box and four swim clips come from `cat.ini`. The port
+  estimates a 40-second air supply and 3x drain while boosting from the recorded
+  gauge (4:42-4:56); steering, acceleration and the jump threshold are approximations.
+- [Climbing](terrain-core/climbing.cpp): type 1109 pieces refer to their group
+  by the leading one-based word. Properties 100 and 101 distinguish ladders and
+  orientation. Swing and slide motion are port approximations.
+- [Collectibles](terrain-core/collectibles.cpp): the first `coins` layer contains 148 small
   coins, 29 big coins and three level stars. Type 1103's property 75 selects
   the bonus descriptor. Subtype 18 uses `[lucky_star]` (`0x41038B`); property
   157 identifies which star was taken, independently of pickup order. `bonus.ini`
   supplies the art, contact box, animation and scores (10/50 for coins, zero for a level star). Windows
   routines `0x45b570` and `0x410980` handle player-only activation, deactivation
-  and award. Play does not implement original pickup sounds, rotating glow
-  effects, armor, or importing Windows profile saves.
+  and award. Gems and treasure add money without changing the coin count.
+  Life and heart pickups have their own effects. Original pickup sounds, rotating glow
+  effects and importing Windows profile saves are not implemented.
 - [Gameplay HUD](android/src/main/java/org/alexgordon/terrain/PlayHud.java):
   the money bag shows **points**, not the number of objects picked up. Small
   and big coins both increment the separate Android `Coins: n/177` tally by
@@ -316,7 +340,7 @@ contact commit `0x414540`
   build (`game_menu.ini` sections `scores` / `star` and native draws `0x47A524`
   / `0x47AB93`). The bottom strip follows `[life]`, `[hit]` and `[level]`: the
   lives plate with `x3`, one heart per point of health (17 px apart, measured from
-  footage) and the `1-1` plate; **MENU** sits on `shop\menu_botton` as in
+  footage) and the current level plate; **MENU** sits on `shop\menu_botton` as in
   `Resources.xml` `mnGame` (the button does nothing yet). The phone scales the
   overlay uniformly with viewport width and keeps the bottom strip on the bottom
   edge. **LEVEL COMPLETE!** and **GAME OVER!** are the game's own `level_up` /
@@ -380,7 +404,7 @@ contact commit `0x414540`
   (3 units plus a thrust over 24 ticks; the thrust curve is a port inference) and
   scatters 5-11 coins (`[drop_item]`). Dropped coins add money but not the
   `n/177` tally; their arc and a 0.25 s pickup delay are fitted to footage 3:34,
-  and life/armor drops become small coins. Any other overlap costs one heart and
+  and the burst can include a life or heart. Any other overlap costs one heart and
   knocks Alex 8 units away and down (`0x440bf0`, `0x41d250`).
 - [Hearts and lives](terrain-core/game.cpp): a hit starts 100 ticks of blinking
   invulnerability (hidden 6 ticks, shown 5) and the `[damage]` pose. At zero hearts
@@ -407,16 +431,13 @@ contact commit `0x414540`
   box is not traced: in footage 5:10 the flag starts once Alex reaches the
   door's centre line, so the port triggers there rather than at the rock's edge.
   The world-1 dust tint and the particles' place in the draw order are inferred.
-  The statistics dialog, sounds and the move to level 1-2 are not reproduced;
-  a tap replays level 1.
+  A native Android results dialog replaces the desktop transition. The stage
+  list uses the world map's non-bonus type 211 nodes sorted by world and stage
+  (properties 160, 161, 164). A partial folder without the world map uses the
+  next consecutive stage in the same area if present.
 - The penguins seen in gameplay footage are Trams, the tutorial guide (the eight
-  type-207 markers); their hint bubbles are not drawn. Swimming, menus, later
-  worlds and transitions also remain open.
-
-**Next reference loops:** (1) compare a recorded death and respawn with the port's
-timing; (2) trace the door-break particles and the level-end dialog; (3) start
-level 1-2. Work from one repeatable original-game action at a time; asset names
-alone do not prove behavior.
+  type-207 markers); their hint bubbles are not drawn. Original menus, sound,
+  later enemy types, special platforms and bonus objectives are not yet covered.
 
 To repeat the integration check, set `JAVA_HOME` to your JDK and install
 `Pillow` and `unicorn` into a local Python environment (test-only).

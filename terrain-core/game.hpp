@@ -16,6 +16,8 @@ struct Game {
     std::vector<Segment> lines;
     int map_w{}, map_h{};
     PlatformPlayer hero;
+    Water water;
+    std::vector<Climb> climbs;
     LevelCollectibles loot;
     Checkpoints checkpoints;
     Scenery scenery;
@@ -31,10 +33,12 @@ struct Game {
 };
 
 struct GameFiles { Bytes cat, bonus, checkpoint, turtle, entrance; };
+std::vector<std::string> campaign_stages(const Bytes& world);
 Game open_game(const Bytes& map_bytes, const Map& map, std::vector<Segment> lines, const GameFiles& files);
 std::vector<std::string> game_sprite_keys(const Game& game);
 // Player, turtles and their contacts, camera, Lucky, coins, the exit and scenery, then death and respawn.
-void step_game(Game& game, int direction, bool jump);
+void step_game(Game& game, Controls input);
+inline void step_game(Game& game, int direction, bool jump) { step_game(game,{direction,0,jump}); }
 // The manual Respawn button (a port affordance): ignored while dying, winning or after the outcome.
 void respawn_at_checkpoint(Game& game);
 void draw_game(Image& target, Rect view, Game& game, const LoadSprite& load);

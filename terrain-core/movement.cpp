@@ -105,10 +105,8 @@ bool move_body(Point& position, Point& v, Rect body, const std::vector<Segment>&
     return grounded;
 }
 
-void step_player(PlatformPlayer& p, const std::vector<Segment>& lines, int dir, bool jump) {
-    if (dir < -1 || dir > 1) throw std::invalid_argument("invalid horizontal direction");
-    // 0x4126b0: dying and the level-exit sequence ignore input but keep drag and gravity.
-    if (p.dying || p.winning) { dir=0; jump=false; }
+namespace {
+void step_dry(PlatformPlayer& p, const std::vector<Segment>& lines, int dir, bool jump) {
     auto& v=p.velocity;
     v.x*=0.9f;
     v.y*=0.9f;
@@ -129,6 +127,127 @@ void step_player(PlatformPlayer& p, const std::vector<Segment>& lines, int dir, 
 
     p.grounded=move_body(p.position,v,p.body,lines);
     if (p.grounded) p.jump_ticks=p.boost_ticks=0;
+}
+
+// Do not let changing from the low swim pose to the standing body lift the player through a ceiling.
+bool can_stand(const PlatformPlayer& p, const std::vector<Segment>& lines) {
+    Point test=p.position, v{};
+    for (const auto& s:lines) {
+        push_out(test,v,p.standing_body,s);
+        if (test.x!=p.position.x || test.y!=p.position.y) return false;
+    }
+    return true;
+}
+
+bool near_spring(const PlatformPlayer& p, const Water& water) {
+    const float x=p.position.x+p.body.x, y=p.position.y+p.body.y;
+    for (auto r:water.springs)
+        if (x<r.x+r.w && x+p.body.w>r.x && y<r.y+r.h && y+p.body.h>r.y) return true;
+    return false;
+}
+
+void swim(PlatformPlayer& p, const std::vector<Segment>& lines, Controls input, const Water& water) {
+    if (input.jump && water.surface && p.position.y+p.body.y<=*water.surface+32 && can_stand(p,lines)) {
+        p.swimming=false;
+        p.body=p.standing_body;
+        p.air=PlatformPlayer::full_air;
+        p.grounded=true;
+        p.velocity.y=-3;
+        step_dry(p,lines,input.x,true);
+        return;
+    }
+    auto& v=p.velocity;
+    bool moving=input.x || input.y;
+    float speed=input.boost ? 4.5f : 2.25f;
+    if (input.x && input.y) speed*=0.70710678f;
+    v.x+=(input.x*speed-v.x)*0.15f;
+    v.y+=(input.y*speed-v.y)*0.15f;
+    p.direction=input.x;
+    if (input.x) p.face_left=input.x<0;
+    if (water.surface) {
+        float top=*water.surface-(p.body.y+p.body.h/2.f);
+        if (p.position.y+v.y<top) v.y=std::max(0.f,top-p.position.y);
+    }
+    move_body(p.position,v,p.body,lines);
+    if (moving) p.idle_ticks=0;
+    else if (p.idle_ticks<PlatformPlayer::full_air) ++p.idle_ticks;
+
+    // In the supplied dive the 380 px gauge loses about 9.5 px/s, roughly triple while boosting.
+    if ((water.surface && p.position.y+p.body.y<=*water.surface) || near_spring(p,water))
+        p.air=PlatformPlayer::full_air;
+    else if (!p.winning && !p.dying) {
+        p.air=std::max(0,p.air-(moving && input.boost ? 3 : 1));
+        if (!p.air) p.dying=true;
+    }
+}
+
+void grab(PlatformPlayer& p, const std::vector<Climb>& climbs, Controls input) {
+    if (p.release_ticks || p.dying || p.winning || p.hurt_ticks || p.swimming) return;
+    float hand=p.position.y+p.body.y+16;
+    for (unsigned i=0;i<climbs.size();++i) {
+        const auto& c=climbs[i];
+        if (p.grounded && !(c.pose==Action::ladder && input.y)) continue;
+        if (c.vertical()) {
+            if (std::abs(p.position.x-c.start.x)>p.body.w/2.f ||
+                hand<c.start.y-8 || hand>c.end.y+8) continue;
+        } else {
+            if (input.y>0 || p.position.x<c.start.x-8 || p.position.x>c.end.x+8 ||
+                std::abs(hand-c.height(p.position.x))>10) continue;
+        }
+        p.grip=int(i);
+        p.swing=p.swing_speed=0;
+        p.grounded=false;
+        p.jump_ticks=p.boost_ticks=0;
+        p.velocity={};
+        break;
+    }
+}
+
+bool climb(PlatformPlayer& p, const std::vector<Segment>& lines, const Climb& c, Controls input) {
+    float hand=p.position.y+p.body.y+16;
+    if (input.jump || p.dying || p.winning || (input.y>0 && (!c.vertical() || hand>=c.end.y))) {
+        p.grip=-1;
+        p.release_ticks=15;
+        p.velocity={};
+        p.grounded=input.jump;
+        return false;
+    }
+    if (input.x) p.face_left=input.x<0;
+    if (c.vertical()) {
+        if (c.pose==Action::vertical) {
+            float reach=std::clamp((hand-c.start.y)*0.25f,0.f,56.f);
+            p.swing_speed=(p.swing_speed+(input.x*reach-p.swing)*0.01f)*0.94f;
+            p.swing=std::clamp(p.swing+p.swing_speed,-reach,reach);
+        }
+        p.velocity={c.start.x+p.swing-p.position.x,std::clamp(hand+input.y*2.5f,c.start.y,c.end.y)-hand};
+    } else {
+        float speed=c.pose==Action::slide ? (c.end.y>c.start.y ? 4.f : -4.f) : input.x*2.5f;
+        float x=std::clamp(p.position.x+speed,c.start.x,c.end.x);
+        p.velocity={x-p.position.x,c.height(x)-hand};
+    }
+    move_body(p.position,p.velocity,p.body,lines);
+    return true;
+}
+}
+
+void step_player(PlatformPlayer& p, const std::vector<Segment>& lines, Controls input, const Water& water,
+                 const std::vector<Climb>& climbs) {
+    if (input.x < -1 || input.x > 1 || input.y < -1 || input.y > 1)
+        throw std::invalid_argument("invalid movement direction");
+    if (p.dying || p.winning) input={};
+    if (p.release_ticks>0) --p.release_ticks;
+    if (p.swimming) swim(p,lines,input,water);
+    else if (p.grip<0 || !climb(p,lines,climbs.at(p.grip),input)) {
+        step_dry(p,lines,input.x,input.jump);
+        float centre=p.position.y+p.body.y+p.body.h/2.f;
+        if (!p.dying && !p.winning && (water.submerged() ||
+            (water.surface && centre>=*water.surface && p.velocity.y>=0))) {
+            p.swimming=true;
+            p.body=p.swim_body;
+            p.grounded=false;
+            p.jump_ticks=p.boost_ticks=p.idle_ticks=0;
+        } else grab(p,climbs,input);
+    }
     if (p.invulnerable>0) {
         --p.invulnerable;
         p.blink=p.blink<=-5 ? 5 : p.blink-1;
@@ -138,9 +257,15 @@ void step_player(PlatformPlayer& p, const std::vector<Segment>& lines, int dir, 
     if (p.dying) next=Action::die;
     else if (p.cheering) next=Action::win;
     else if (p.hurt_ticks>0) { next=Action::hurt; --p.hurt_ticks; }
-    else next=p.grounded ? (dir ? Action::run : Action::stand) : (v.y<0 ? Action::rise : Action::fall);
+    else if (p.grip>=0) next=climbs[p.grip].pose;
+    else if (p.swimming) {
+        if (input.x || input.y) next=input.boost ? Action::swim_boost : Action::swim;
+        else if (p.idle_ticks<p.animations[unsigned(Action::swim_idle_in)].duration_ticks) next=Action::swim_idle_in;
+        else next=Action::swim_idle;
+    } else next=p.grounded ? (input.x ? Action::run : Action::stand) :
+                             (p.velocity.y<0 ? Action::rise : Action::fall);
     if (next!=p.action) { p.action=next; p.phase=0; p.finished=false; }
-    else {
+    else if (p.grip<0 || p.velocity.x!=0 || p.velocity.y!=0) {
         auto& a=p.clip();
         int length=a.frames*1024;
         p.phase+=length/a.duration_ticks;

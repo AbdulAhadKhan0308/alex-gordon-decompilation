@@ -1,0 +1,75 @@
+#include "player.hpp"
+#include "map_reader.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <map>
+#include <stdexcept>
+
+namespace ag {
+std::vector<Climb> read_climbs(const Bytes& bytes, const Map& map) {
+    // The first word of a placed tile is a one-based group reference. Adjacent ropes can be
+    // only one tile apart; proximity alone cannot identify which pieces belong together.
+    std::map<unsigned,Climb> groups;
+    for (unsigned i=0;i<map.instances.size();++i) {
+        const Block b=map.instances[i];
+        if (map.definitions.at(b.tag).tag!=1109) continue;
+        unsigned id=detail::Reader(bytes,b.payload,b.end).u16();
+        if (!id || id>map.instances.size() || map.definitions.at(map.instances[id-1].tag).tag!=100)
+            throw std::runtime_error("invalid rope or ladder group");
+        auto props=detail::numeric_properties(bytes,b);
+        auto pose=props.at(100) ? Action::ladder : props.at(101) ? Action::vertical : Action::horizontal;
+        auto& c=groups[id];
+        if (!c.pieces.empty() && c.pose!=pose) throw std::runtime_error("mixed rope orientations");
+        c.pose=pose;
+        auto t=detail::read_quad(bytes,map,i);
+        t.x+=t.ox+t.width/2;
+        t.y+=t.oy+t.height/2;
+        t.ox=-t.width/2;
+        t.oy=-t.height/2;
+        c.pieces.push_back(std::move(t));
+    }
+    std::vector<Climb> result;
+    for (auto& entry:groups) {
+        auto& c=entry.second;
+        auto ends=std::minmax_element(c.pieces.begin(),c.pieces.end(),[&](const Tile& a,const Tile& b) {
+            return c.vertical() ? a.y<b.y : a.x<b.x;
+        });
+        c.start={ends.first->x,ends.first->y};
+        c.end={ends.second->x,ends.second->y};
+        if (c.vertical() ? c.start.y==c.end.y : c.start.x==c.end.x)
+            throw std::runtime_error("empty climbable span");
+        if (!c.vertical() && c.start.y!=c.end.y) c.pose=Action::slide;
+        if (c.pose!=Action::ladder) {
+            float slope=c.vertical() ? 0 : (c.end.y-c.start.y)/(c.end.x-c.start.x);
+            for (auto& t:c.pieces) {
+                if (!c.vertical()) t.y=c.height(t.x);
+                t.angle=c.vertical() ? -90.f : -std::atan(slope)*57.29578f;
+                t.width=std::hypot(16.f,16.f*slope)+2;
+                t.height=9;
+                t.ox=-t.width/2;
+                t.oy=-t.height/2;
+            }
+        }
+        result.push_back(std::move(c));
+    }
+    return result;
+}
+
+void draw_climbs(Image& out, Rect view, const std::vector<Climb>& climbs, const PlatformPlayer& p,
+                 const LoadSprite& load) {
+    for (unsigned i=0;i<climbs.size();++i) {
+        const auto& c=climbs[i];
+        if (int(i)!=p.grip || c.pose!=Action::vertical || p.swing==0) {
+            draw_tiles(out,view,c.pieces,load);
+            continue;
+        }
+        float hand=p.position.y+p.body.y+16;
+        for (auto tile:c.pieces) {
+            float u=std::clamp((tile.y-c.start.y)/std::max(1.f,hand-c.start.y),0.f,1.f);
+            tile.x+=u*p.swing;
+            draw_shaped(out,view,tile,load(tile.sprite),{},0);
+        }
+    }
+}
+}

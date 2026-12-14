@@ -1,7 +1,9 @@
 cmake_minimum_required(VERSION 3.16)
 project(alex_terrain LANGUAGES CXX)
 
-add_library(terrain_core terrain-core/terrain.cpp terrain-core/player.cpp terrain-core/movement.cpp terrain-core/collectibles.cpp terrain-core/checkpoints.cpp terrain-core/scenery.cpp terrain-core/camera.cpp terrain-core/enemies.cpp terrain-core/exit.cpp terrain-core/game.cpp terrain-core/particles.cpp)
+add_library(terrain_core terrain-core/terrain.cpp terrain-core/player.cpp terrain-core/movement.cpp
+    terrain-core/climbing.cpp terrain-core/collectibles.cpp terrain-core/checkpoints.cpp terrain-core/scenery.cpp
+    terrain-core/camera.cpp terrain-core/enemies.cpp terrain-core/exit.cpp terrain-core/game.cpp terrain-core/particles.cpp)
 target_include_directories(terrain_core PUBLIC terrain-core)
 target_compile_features(terrain_core PUBLIC cxx_std_17)
 # The game is drawn in software every frame, so the core is optimized even in debug builds (the Android debug

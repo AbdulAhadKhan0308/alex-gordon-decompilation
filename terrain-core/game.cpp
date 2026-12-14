@@ -1,7 +1,9 @@
 #include "game.hpp"
+#include "map_reader.hpp"
 
 #include <algorithm>
 #include <cmath>
+#include <set>
 
 namespace ag {
 namespace {
@@ -20,6 +22,24 @@ void respawn(Game& g) {
 }
 }
 
+std::vector<std::string> campaign_stages(const Bytes& world) {
+    auto map=read_map(world);
+    std::set<std::pair<int,int>> ids;
+    for (auto b:map.instances) {
+        if (map.definitions[b.tag].tag!=211) continue;
+        auto props=detail::numeric_properties(world,b);
+        if (props.at(164)) continue; // Bonus challenges are not part of the main route.
+        int area=int(props.at(160)), stage=int(props.at(161));
+        if (area<0 || stage<0 || !ids.emplace(area,stage).second)
+            throw std::runtime_error("invalid or duplicate campaign stage");
+    }
+    if (ids.empty()) throw std::runtime_error("world map contains no campaign stages");
+    std::vector<std::string> result;
+    for (auto [area,stage]:ids)
+        result.push_back(std::to_string(area+1)+"-"+std::to_string(stage+1));
+    return result;
+}
+
 Game open_game(const Bytes& bytes, const Map& map, std::vector<Segment> lines, const GameFiles& files) {
     Game g;
     auto start=standing_player(read_player_spawn(bytes,map),lines,files.cat);
@@ -32,14 +52,37 @@ Game open_game(const Bytes& bytes, const Map& map, std::vector<Segment> lines, c
     g.checkpoints=read_checkpoints(bytes,map,files.checkpoint);
     g.turtles=read_turtles(bytes,map,files.turtle);
     g.exit=read_exit(bytes,map,files.entrance);
-    g.scenery=split_scenery(read_scenery_layers(bytes,map),"player",g.map_w,g.map_h);
+    g.climbs=read_climbs(bytes,map);
+    auto layers=read_scenery_layers(bytes,map);
+    // A horizontal waterline spans the whole level, not just the 800-pixel scenery quad.
+    // Lava also has a type-203 border; only the water artwork marks a swimmable surface.
+    for (const auto& layer:layers) for (const auto& q:layer.quads)
+        if (q.type==203 && q.tile.sprite.find("/water/waterline")!=std::string::npos)
+            g.water.surface=q.tile.y+q.tile.oy+16;
+    detail::visit_layer_type(bytes,map,"devices",1120,[&](unsigned i,Block) {
+        const auto t=detail::read_quad(bytes,map,i);
+        g.water.springs.push_back({int(t.x+t.ox),int(t.y+t.oy),int(t.width),int(t.height)});
+    });
+    if (g.water.submerged()) {
+        g.hero.position=g.spawn;
+        g.hero.body=g.hero.swim_body;
+        g.hero.swimming=true;
+        g.hero.grounded=false;
+        g.hero.action=Action::swim_idle;
+    }
+    g.scenery=split_scenery(std::move(layers),"player",g.map_w,g.map_h);
     g.camera.snap(camera_target(g.hero));
     return g;
 }
 
 std::vector<std::string> game_sprite_keys(const Game& g) {
     std::vector<std::string> keys;
-    for (const auto& a : g.hero.animations) keys.push_back(a.sprite);
+    for (unsigned i=0;i<g.hero.animations.size();++i) {
+        if (i>=unsigned(Action::vertical) && g.climbs.empty()) continue;
+        if (i>=unsigned(Action::swim) && i<unsigned(Action::vertical) && !g.water.surface && !g.water.submerged()) continue;
+        keys.push_back(g.hero.animations[i].sprite);
+    }
+    for (const auto& c:g.climbs) for (const auto& t:c.pieces) keys.push_back(t.sprite);
     for (const auto& c : g.loot.items) keys.push_back(c.sprite);
     for (const auto& c : g.loot.drop_styles) keys.push_back(c.sprite);
     if (!g.checkpoints.markers.empty())
@@ -56,7 +99,7 @@ std::vector<std::string> game_sprite_keys(const Game& g) {
     return keys;
 }
 
-void step_game(Game& g, int direction, bool jump) {
+void step_game(Game& g, Controls input) {
     auto& p=g.hero;
     if (g.outcome!=Game::playing) {
         // The world keeps moving behind the banner (gate sheen, turtles, scenery).
@@ -67,7 +110,8 @@ void step_game(Game& g, int direction, bool jump) {
         ++g.ticks;
         return;
     }
-    step_player(p,g.lines,direction,jump);
+    step_player(p,g.lines,input,g.water,g.climbs);
+    if (!p.air) g.health=0;
     step_turtles(g.turtles,g.lines);
     auto hit=touch_turtles(g.turtles,p);
     const auto& tc=g.turtles.config;
@@ -80,7 +124,9 @@ void step_game(Game& g, int direction, bool jump) {
     auto box=hero_box(p);
     if (!p.dying) {
         g.checkpoints.step(p);
-        g.loot.collect(box);
+        const auto items=g.loot.collect(box);
+        g.lives+=items.lives;
+        g.health=std::min(5,g.health+items.hearts);
     }
     g.loot.step_loose(g.lines);
     int door=g.exit.state;
@@ -106,6 +152,7 @@ void draw_game(Image& img, Rect view, Game& g, const LoadSprite& load) {
     SceneryActor actor=[&](Image& out, Rect v, const SceneryQuad& q) { draw_exit(out,v,q,g.exit,load); };
     CollectibleSpriteLookup lookup=[&](const std::string& key) { return std::cref(load(key)); };
     draw_scenery(img,view,g.scenery.back,load,{},actor);
+    draw_climbs(img,view,g.climbs,g.hero,load);
     for (const auto& m : g.checkpoints.markers) {
         const auto& a=g.checkpoints.animations[m.clip];
         draw_player_frame(img,view,m.anchor,load(a.sprite),a.frames,m.phase/1024,a.offset_x,a.offset_y,false);

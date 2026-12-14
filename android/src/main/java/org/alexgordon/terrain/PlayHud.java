@@ -12,7 +12,7 @@ import java.util.Locale;
  */
 final class PlayHud {
     static final class Art {
-        Bitmap money, stars, menu, livesStrip, levelPlate, heart;
+        Bitmap money, stars, menu, livesStrip, levelPlate, heart, oxygenBack, oxygenFill;
         BitmapFont font, banner;
     }
     // Resources.xml level_up / game_over (FONT_STAGE); the continue line uses FONT_GENERAL. The original
@@ -57,6 +57,13 @@ final class PlayHud {
         canvas.drawBitmap(art.livesStrip,0,477,paint);              // [life]
         text(canvas,"x"+p.lives,75,572);
         for (int i=0;i<p.health;i++) canvas.drawBitmap(art.heart,132+17*i,561,paint); // [hit]
+        if (p.swimming()) {
+            canvas.drawBitmap(art.oxygenBack,230,544,paint);
+            int bar=canvas.save();
+            canvas.clipRect(278,570,278+art.oxygenFill.getWidth()*p.airPermille/1000,570+art.oxygenFill.getHeight());
+            canvas.drawBitmap(art.oxygenFill,278,570,paint);
+            canvas.restoreToCount(bar);
+        }
         canvas.drawBitmap(art.levelPlate,676,557,paint);            // [level]
         text(canvas,level,770-art.font.width(level),590);
         canvas.restoreToCount(saved);

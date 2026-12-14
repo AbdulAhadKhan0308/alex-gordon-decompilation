@@ -7,9 +7,11 @@ final class NativeLevel implements AutoCloseable {
     static { System.loadLibrary("alexterrain"); }
     private long handle;
 
-    NativeLevel(byte[] map, byte[] wrf, byte[] ini, byte[] bonus, byte[] checkpoint, byte[] turtle, byte[] entrance)
+    NativeLevel(byte[] map, byte[] wrf, byte[] ini, byte[] bonus, byte[] checkpoint, byte[] turtle, byte[] entrance,
+                Progress previous)
             throws IOException {
-        handle = open(map,wrf,ini,bonus,checkpoint,turtle,entrance);
+        handle = open(map,wrf,ini,bonus,checkpoint,turtle,entrance,
+                previous==null ? 0 : previous.score,previous==null ? 3 : previous.lives);
     }
     String[] spriteKeys() throws IOException { return keys(handle); }
     void texture(String key, int w, int h, int[] rgb, byte[] mask) throws IOException {
@@ -19,19 +21,25 @@ final class NativeLevel implements AutoCloseable {
     void textureTga(String key, byte[] tga, byte[] mask) throws IOException { putTga(handle, key, tga, mask); }
     int[] bounds() throws IOException { return world(handle); }
     float[] playerAnchor() throws IOException { return anchor(handle); }
-    int advance(int ticks, int direction, boolean jump) throws IOException { return step(handle,ticks,direction,jump); }
+    int advance(int ticks, int direction, boolean jump) throws IOException { return advance(ticks,direction,0,jump,false); }
+    int advance(int ticks, int x, int y, boolean jump, boolean boost) throws IOException {
+        return step(handle,ticks,x,y,jump,boost);
+    }
     void respawn() throws IOException { respawnAtCheckpoint(handle); }
     /** Back to the level's opening state: start position, all coins, turtles and the closed door. */
     void restart() throws IOException { restartLevel(handle); }
     static final int PLAYING=0, COMPLETE=1, GAME_OVER=2;
     static final class Progress {
         final int coins, totalCoins, starMask, starSlots, score, checkpoint, lives, health, outcome, outcomeTicks;
+        final int airPermille, grip, seconds;
         Progress(int[] values) {
             coins=values[0]; totalCoins=values[1]; starMask=values[2]; starSlots=values[3];
             score=values[4]; checkpoint=values[5]; lives=values[6]; health=values[7];
             outcome=values[8]; outcomeTicks=values[9];
+            airPermille=values[10]; grip=values[11]; seconds=values[12];
         }
         int starCount() { return Integer.bitCount(starMask); }
+        boolean swimming() { return airPermille>=0; }
     }
     Progress progress() throws IOException { return new Progress(progress(handle)); }
     /** Top-left world coordinate of a w x h view from the original follow camera. */
@@ -41,9 +49,10 @@ final class NativeLevel implements AutoCloseable {
     void renderInto(int x, int y, int w, int h, int[] out) throws IOException { pixelsInto(handle, x, y, w, h, out); }
     @Override public void close() { dispose(handle); handle = 0; }
 
+    static native String[] campaign(byte[] world) throws IOException;
     private static native long open(byte[] map, byte[] wrf, byte[] ini, byte[] bonus, byte[] checkpoint,
-                                    byte[] turtle, byte[] entrance) throws IOException;
-    private static native int step(long handle, int ticks, int direction, boolean jump) throws IOException;
+                                    byte[] turtle, byte[] entrance, int money, int lives) throws IOException;
+    private static native int step(long handle, int ticks, int x, int y, boolean jump, boolean boost) throws IOException;
     private static native void respawnAtCheckpoint(long handle) throws IOException;
     private static native void restartLevel(long handle) throws IOException;
     private static native int[] progress(long handle) throws IOException;

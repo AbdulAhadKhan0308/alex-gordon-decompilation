@@ -58,9 +58,7 @@ public final class TerrainCheck extends Instrumentation {
                 PairReference.checkAlpha(pixels);
             }
             GameFolder playFolder=new GameFolder(ctx.getContentResolver(),Uri.parse(tree));
-            try (NativeLevel level = playFolder.load(true)) {
-                PairReference.checkPlay(level,playFolder.loadHud());
-            }
+            PairReference.checkStages(playFolder);
             Activity activity = startActivitySync(new Intent(ctx,TerrainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
             launched = activity;
             long deadline = SystemClock.elapsedRealtime()+30000;
@@ -83,7 +81,7 @@ public final class TerrainCheck extends Instrumentation {
                 return null;
             });
             code = Activity.RESULT_OK;
-            result.putString("result","PASS: viewer, HUD, run/jump to a level star, checkpoints, respawn, turtle damage, restart and banner");
+            result.putString("result","PASS: viewer, HUD, star, checkpoints, damage, both swim basins, rope crossings and 1-1/1-2 clears");
         } catch (Exception | AssertionError e) {
             result.putString("result","FAIL: "+android.util.Log.getStackTraceString(e));
         } finally {

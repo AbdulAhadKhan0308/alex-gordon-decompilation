@@ -23,13 +23,17 @@ void synthetic() {
         "bbx=-1\nbby=-1\nbbxs=2\nbbys=2\nscore=17\n[other]\nignored\n"
         "[coin_big]\nname=DATA\\Test\\Other.tga\nframes=1\ntime=40\nsprx=-1\nspry=0\n"
         "bbx=-1\nbby=-1\nbbxs=2\nbbys=2\nscore=50\n"
+        "[life]\nname=DATA\\Test\\Life.tga\nframes=1\ntime=40\nsprx=0\nspry=0\n"
+        "bbx=0\nbby=0\nbbxs=1\nbbys=1\nscore=0\n"
+        "[armor]\nname=DATA\\Test\\Heart.tga\nframes=1\ntime=40\nsprx=0\nspry=0\n"
+        "bbx=0\nbby=0\nbbxs=1\nbbys=1\nscore=0\n"
         "[lucky_star]\nname=DATA\\Test\\Star.tga\nframes=1\ntime=100\nsprx=0\nspry=0\n"
         "bbx=0\nbby=0\nbbxs=2\nbbys=2\nscore=0\n";
     const Bytes config(ini.begin(), ini.end());
     Map m{};
     m.definitions.push_back({0,0,1103});
     Bytes data;
-    for (unsigned kind : {0, 13, 0, 1}) {
+    for (unsigned kind : {0, 99, 0, 1}) {
         auto start = data.size();
         data.resize(start+30);
         // (39,40) = (2,1); the 75 byte, not the definition index, selects the pickup.
@@ -74,7 +78,7 @@ void synthetic() {
     draw_collectibles(after,{2,1,1,1},level,strip);
     check(small_loads==3 && big_loads==3 && after.pixels[0].a==0, "collected art was drawn");
 
-    // Replace the ignored armor with a star. The final two fields are subtype 75 and slot 157.
+    // Replace the unknown pickup with a star. The final two fields are subtype 75 and slot 157.
     auto starData=data;
     auto star=[&](unsigned instance,unsigned slot) {
         auto end=m.instances.at(instance).end;
@@ -110,9 +114,10 @@ void installed(const std::filesystem::path& data) {
     auto level=read_collectibles(bytes,m,read(data/"objects"/"bonus"/"bonus.ini"));
     const auto& coins=level.items;
     std::vector<std::string> keys{"objects/bonus/coin_small","objects/bonus/coin_big"};
-    check(coins.size()==180 && level.total_coins==177 && level.star_slots==7 && !level.stars, "level-one collectible inventory");
+    check(coins.size()==181 && level.total_coins==177 && level.star_slots==7 && !level.stars, "level-one collectible inventory");
     unsigned small=0,big=0;
     for (const auto& c: coins) {
+        if (c.kind==Collectible::heart) continue;
         if (c.star_bit) {
             check(c.sprite=="objects/bonus/superstar" && c.score==0 && c.body.w==88 && c.body.h==88,
                   "level star must use the lucky_star descriptor, not a score bonus");
@@ -150,6 +155,8 @@ void installed(const std::filesystem::path& data) {
     check(level.stars==2 && level.score==60 && level.coins==2, "slot 1 star affected coin or score counter");
     level.collect({4102,-612,1,1});
     check(level.stars==6, "out-of-order stars must fill their own slots");
+    check(level.collect({1420,4,1,1}).hearts==1 && !level.collect({1420,4,1,1}).hearts,
+          "the placed heart must restore health once, not count as a coin");
     level.collect({-20000,-20000,40000,40000});
     check(level.coins==177 && level.score==2930 && level.stars==7, "remaining placed collectibles");
     std::cout<<"map1-1: 177 coins, 2930 points, 3 independent level stars\n";

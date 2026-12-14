@@ -1,6 +1,7 @@
 package org.alexgordon.terrain;
 
 import android.app.Activity;
+import android.app.AlertDialog;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.net.Uri;
@@ -13,8 +14,11 @@ import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 import java.io.IOException;
+import java.util.Collections;
+import java.util.List;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.function.BiConsumer;
 
 public final class TerrainActivity extends Activity {
     private static final int PICK = 1;
@@ -49,7 +53,6 @@ public final class TerrainActivity extends Activity {
         focus = new Button(this);
         focus.setText("Tile pair");
         focus.setEnabled(false);
-        focus.setOnClickListener(v -> terrain.focusPair());
         bar.addView(focus);
         alex = new Button(this);
         alex.setText("Alex");
@@ -66,45 +69,54 @@ public final class TerrainActivity extends Activity {
         mode = new Button(this);
         mode.setText("Play level 1");
         mode.setEnabled(false);
-        mode.setOnClickListener(v -> load(folder,null,game==null));
+        mode.setOnClickListener(v -> load(folder,null,game==null ? GameFolder.FIRST : null,null));
         gameBar.addView(mode);
         controls = new LinearLayout(this);
         controls.setMotionEventSplittingEnabled(true);
         controls.setVisibility(View.GONE);
-        addArrow("Left",false);
-        addArrow("Right",true);
-        Button leap = new Button(this);
-        leap.setText("Jump");
+        addHold("Left",PlaySurface::holdLeft);
+        addHold("Right",PlaySurface::holdRight);
+        addHold("Up",PlaySurface::holdUp);
+        addHold("Down",PlaySurface::holdDown);
+        addHold("Boost",PlaySurface::holdBoost);
+        Button leap=control("Jump");
         leap.setOnClickListener(v -> { if (game!=null) game.jump(); });
-        controls.addView(leap,new LinearLayout.LayoutParams(0,-2,1));
         gameBar.addView(controls,new LinearLayout.LayoutParams(0,-2,1));
         root.addView(gameBar);
         setContentView(root);
         String saved = getSharedPreferences(PREFS, MODE_PRIVATE).getString(TREE, null);
-        if (saved != null) load(Uri.parse(saved), state, false);
+        if (saved != null) load(Uri.parse(saved),state,null,null);
     }
 
     @Override public void onActivityResult(int request, int result, Intent data) {
         super.onActivityResult(request,result,data);
         if (request != PICK || result != RESULT_OK || data == null || data.getData() == null) return;
-        load(data.getData(),null,false);
+        load(data.getData(),null,null,null);
     }
 
-    private void addArrow(String label, boolean right) {
+    private Button control(String label) {
         Button button=new Button(this);
         button.setText(label);
+        button.setPadding(0,0,0,0);
+        button.setAllCaps(false);
+        button.setTextSize(12);
+        controls.addView(button,new LinearLayout.LayoutParams(0,-2,1));
+        return button;
+    }
+
+    private void addHold(String label,BiConsumer<PlaySurface,Boolean> control) {
+        Button button=control(label);
         button.setOnTouchListener((v,e) -> {
             if (game==null) return false;
             int action=e.getActionMasked();
             if (action==MotionEvent.ACTION_DOWN || action==MotionEvent.ACTION_UP || action==MotionEvent.ACTION_CANCEL) {
                 boolean held=action==MotionEvent.ACTION_DOWN;
-                if (right) game.holdRight(held); else game.holdLeft(held);
+                control.accept(game,held);
                 button.setPressed(held);
                 if (action==MotionEvent.ACTION_UP) v.performClick();
             }
             return true;
         });
-        controls.addView(button,new LinearLayout.LayoutParams(0,-2,1));
     }
 
     private void releaseLevel() {
@@ -115,16 +127,42 @@ public final class TerrainActivity extends Activity {
         alex.setEnabled(false);
     }
 
-    private void load(Uri uri, Bundle savedCamera, boolean play) {
+    private void chooseLevel(List<String> levels) {
+        if (game==null || !mode.isEnabled()) return;
+        game.pauseGame();
+        new AlertDialog.Builder(this).setTitle("Play a local level")
+                .setItems(levels.toArray(new String[0]),(dialog,i) -> load(folder,null,levels.get(i),null))
+                .setOnCancelListener(dialog -> { if (resumed && game!=null) game.resumeGame(); })
+                .show();
+    }
+
+    private void complete(String stage,String next,NativeLevel.Progress progress) {
+        if (game==null || !mode.isEnabled()) return;
+        game.pauseGame();
+        AlertDialog.Builder result=new AlertDialog.Builder(this).setTitle("Level "+stage+" complete!")
+                .setMessage("Money: "+progress.score+"\nCoins: "+progress.coins+" / "+progress.totalCoins+
+                        "\nStars: "+progress.starCount()+" / "+Integer.bitCount(progress.starSlots)+
+                        "\nTime: "+progress.seconds+" s")
+                .setNegativeButton("Replay",(dialog,which) -> { game.replay(); game.resumeGame(); })
+                .setNeutralButton("Viewer",(dialog,which) -> load(folder,null,null,null))
+                .setOnCancelListener(dialog -> { if (resumed && game!=null) game.resumeGame(); });
+        if (next!=null) result.setPositiveButton("Next: "+next,(dialog,which) -> load(folder,null,next,progress));
+        result.show();
+    }
+
+    private void load(Uri uri, Bundle savedCamera, String stage, NativeLevel.Progress previousLevel) {
+        boolean play=stage!=null;
         int ticket = ++generation;
         mode.setEnabled(false);
         if (game!=null) game.pauseGame();
-        status.setText(play ? "Loading level 1 gameplay assets..." : "Reading level 1 and its textures...");
+        status.setText(play ? "Loading level "+stage+"..." : "Reading level 1 and its textures...");
         worker.execute(() -> {
             try {
                 GameFolder source = new GameFolder(getContentResolver(),uri);
-                PlayHud hud=play ? source.loadHud() : null;
-                NativeLevel opened = source.load(play);
+                List<String> stages=play ? source.stages() : Collections.emptyList();
+                String next=play ? source.next(stage,stages) : null;
+                PlayHud hud=play ? source.loadHud(stage) : null;
+                NativeLevel opened=play ? source.load(stage,true,previousLevel) : source.load();
                 int[] bounds;
                 float[] player;
                 try { bounds = opened.bounds(); player = opened.playerAnchor(); }
@@ -154,16 +192,21 @@ public final class TerrainActivity extends Activity {
                     mode.setText(play ? "Viewer" : "Play level 1");
                     controls.setVisibility(play ? View.VISIBLE : View.GONE);
                     alex.setText(play ? "Respawn" : "Alex");
+                    focus.setText(play ? "Levels" : "Tile pair");
+                    focus.setEnabled(true);
                     if (play) {
-                        game = new PlaySurface(this,opened,hud,worker,status::setText,
-                                p -> status.setText(p.outcome==NativeLevel.COMPLETE ? "Level 1 complete! Tap the game to play again." :
+                        focus.setOnClickListener(v -> chooseLevel(stages));
+                        game = new PlaySurface(this,opened,hud,stage,worker,status::setText,
+                                p -> status.setText(p.outcome==NativeLevel.COMPLETE ? "Level "+stage+" complete! Tap to continue." :
                                         p.outcome==NativeLevel.GAME_OVER ? "Game over. Tap the game to try again." :
-                                        "Level 1  |  Coins: "+p.coins+"/"+p.totalCoins+
-                                        (p.checkpoint==0 ? "" : "  |  Checkpoint "+p.checkpoint)));
+                                        "Level "+stage+"  |  Coins: "+p.coins+"/"+p.totalCoins+
+                                        (p.swimming() ? "  |  Oxygen: "+p.airPermille/10+"%" :
+                                         p.checkpoint==0 ? "" : "  |  Checkpoint "+p.checkpoint)),
+                                p -> complete(stage,next,p));
                         display.addView(game);
                         alex.setEnabled(true);
                         alex.setOnClickListener(v -> game.requestRespawn());
-                        status.setText("Level 1");
+                        status.setText("Level "+stage);
                         if (resumed) game.resumeGame();
                         return;
                     }
@@ -171,7 +214,7 @@ public final class TerrainActivity extends Activity {
                             savedCamera == null ? startX : savedCamera.getFloat("x", startX),
                             savedCamera == null ? startY : savedCamera.getFloat("y", startY));
                     display.addView(terrain);
-                    focus.setEnabled(true);
+                    focus.setOnClickListener(v -> terrain.focusPair());
                     alex.setEnabled(hasPlayer);
                     alex.setOnClickListener(v -> terrain.focusAt(startX,startY));
                     status.setText(hasPlayer ? "Level 1: Alex at the start  |  Drag to pan"
@@ -182,7 +225,7 @@ public final class TerrainActivity extends Activity {
                     if (ticket != generation) return;
                     mode.setEnabled(folder!=null);
                     if (game!=null && resumed) game.resumeGame();
-                    status.setText("Cannot load level 1: " + e.getMessage());
+                    status.setText("Cannot load level "+(play ? stage : GameFolder.FIRST)+": " + e.getMessage());
                 });
             }
 
@@ -207,7 +250,13 @@ public final class TerrainActivity extends Activity {
             switch (e.getKeyCode()) {
                 case KeyEvent.KEYCODE_DPAD_LEFT: case KeyEvent.KEYCODE_A: game.holdLeft(down); return true;
                 case KeyEvent.KEYCODE_DPAD_RIGHT: case KeyEvent.KEYCODE_D: game.holdRight(down); return true;
-                case KeyEvent.KEYCODE_DPAD_UP: case KeyEvent.KEYCODE_SPACE:
+                case KeyEvent.KEYCODE_DPAD_UP:
+                    if (down && e.getRepeatCount()==0 && !game.steeringVertically()) game.jump();
+                    game.holdUp(down); return true;
+                case KeyEvent.KEYCODE_W: game.holdUp(down); return true;
+                case KeyEvent.KEYCODE_DPAD_DOWN: case KeyEvent.KEYCODE_S: game.holdDown(down); return true;
+                case KeyEvent.KEYCODE_CTRL_LEFT: case KeyEvent.KEYCODE_CTRL_RIGHT: game.holdBoost(down); return true;
+                case KeyEvent.KEYCODE_SPACE:
                     if (down && e.getRepeatCount()==0) game.jump(); return true;
                 default: break;
             }

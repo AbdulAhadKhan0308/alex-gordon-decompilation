@@ -9,7 +9,8 @@
 namespace ag {
 namespace {
 detail::AnimationIni hero_config(const Bytes& ini) {
-    return {ini, "hero", {"stand","default","run","jump_up","jump_down","damage","die","win"}};
+    return {ini,"hero",{"stand","default","run","jump_up","jump_down","damage","die","win",
+                        "swim","swim_boost","swim_idle_in","swim_idle","v_rope","h_rope","d_rope","stair"}};
 }
 }
 
@@ -38,9 +39,8 @@ StandingPlayer standing_player(Point spawn, const std::vector<Segment>& lines, c
     }
     if (support==lines.size()) throw std::runtime_error("no floor below the player start");
     const auto& floor=lines[support];
-    // Only the vertical, no-input contact with an ordinary flat spawn floor has been reconstructed.
-    if (floor.y1!=floor.y2 || (floor.tag!=1 && floor.tag!=3))
-        throw std::runtime_error("unsupported player start surface (expected a flat solid WRF line)");
+    if (floor.y1!=floor.y2)
+        throw std::runtime_error("unsupported player start surface (expected a flat WRF line)");
     return {spawn,{spawn.x,float(nearest-by-bh)},support,sprite_key(config.value("name")),frames,
             config.integer("sprx"),config.integer("spry")};
 }
@@ -49,9 +49,15 @@ PlatformPlayer platform_player(const StandingPlayer& start, const Bytes& ini) {
     auto cfg=hero_config(ini);
     PlatformPlayer p;
     p.position=start.rest;
-    p.body={cfg.integer("bbx"),cfg.integer("bby"),cfg.integer("bbxs"),cfg.integer("bbys")};
+    auto body=[&](const char* section) {
+        return Rect{cfg.integer("bbx",section),cfg.integer("bby",section),
+                    cfg.integer("bbxs",section,1),cfg.integer("bbys",section,1)};
+    };
+    p.body=p.standing_body=body("stand");
+    p.swim_body=body("swim");
     int i=0;
-    for (auto section : {"stand","run","jump_up","jump_down","damage","die","win"}) {
+    for (auto section : {"stand","run","jump_up","jump_down","damage","die","win",
+                         "swim","swim_boost","swim_idle_in","swim_idle","v_rope","h_rope","d_rope","stair"}) {
         auto& a=p.animations[i++];
         a={sprite_key(cfg.value("name",section)),cfg.integer("frames",section),cfg.integer("sprx",section),
            cfg.integer("spry",section),cfg.integer("time",section)/10};
@@ -62,6 +68,13 @@ PlatformPlayer platform_player(const StandingPlayer& start, const Bytes& ini) {
 }
 
 void respawn_player(PlatformPlayer& p, Point anchor) {
+    if (p.swimming) p.body=p.standing_body;
+    p.swimming=false;
+    p.air=PlatformPlayer::full_air;
+    p.idle_ticks=0;
+    p.grip=-1;
+    p.release_ticks=0;
+    p.swing=p.swing_speed=0;
     p.position=anchor;
     p.velocity={};
     p.direction=p.jump_ticks=p.phase=0;
@@ -77,6 +90,7 @@ void respawn_player(PlatformPlayer& p, Point anchor) {
 
 bool hit_player(PlatformPlayer& p, Point knockback) {
     if (p.invulnerable>0 || p.dying || p.winning) return false;
+    p.grip=-1;
     p.velocity.x+=knockback.x;
     p.velocity.y+=knockback.y;
     p.invulnerable=100;
@@ -86,6 +100,7 @@ bool hit_player(PlatformPlayer& p, Point knockback) {
 }
 
 void bounce_player(PlatformPlayer& p, float impulse, int ticks) {
+    p.grip=-1;
     p.velocity.y-=impulse;
     p.boost_ticks=p.boost_total=std::max(ticks,0);
     p.boost_power=impulse;

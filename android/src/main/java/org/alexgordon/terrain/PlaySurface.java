@@ -17,11 +17,12 @@ final class PlaySurface extends View {
     private final PlayHud hud;
     private final Executor worker;
     private final Consumer<String> errors;
-    private final Consumer<NativeLevel.Progress> reportProgress;
+    private final Consumer<NativeLevel.Progress> reportProgress, onComplete;
+    private final String stage;
     private final Paint paint = new Paint();
     private final Rect screen = new Rect();
     private final Runnable pump = this::pump;
-    private boolean running, busy, closed, left, right, jump, respawn, restart;
+    private boolean running, busy, closed, left, right, up, down, boost, jump, respawn, restart;
     private long clock;
     private NativeLevel.Progress progress;
     private Bitmap frame;
@@ -30,29 +31,39 @@ final class PlaySurface extends View {
     private final Bitmap[] bitmaps = new Bitmap[2];
     private int slot;
 
-    PlaySurface(Context context, NativeLevel level, PlayHud hud, Executor worker,
-                Consumer<String> errors, Consumer<NativeLevel.Progress> reportProgress) {
+    PlaySurface(Context context, NativeLevel level, PlayHud hud, String stage, Executor worker,
+                Consumer<String> errors, Consumer<NativeLevel.Progress> reportProgress,
+                Consumer<NativeLevel.Progress> onComplete) {
         super(context);
         this.level=level; this.worker=worker;
         this.errors=errors; this.hud=hud; this.reportProgress=reportProgress;
+        this.stage=stage; this.onComplete=onComplete;
         paint.setFilterBitmap(false);
-        setContentDescription("Playable level 1");
-        // Port choice: after LEVEL COMPLETE! or GAME OVER! a tap replays the level (no stats dialog yet).
-        setOnClickListener(v -> { if (finished()) restart=true; });
+        setContentDescription("Playable level "+stage);
+        setOnClickListener(v -> { if (running && finished()) continueGame(); });
     }
 
     private boolean finished() { return progress!=null && progress.outcome!=NativeLevel.PLAYING; }
+    private void continueGame() {
+        if (progress.outcome==NativeLevel.COMPLETE) onComplete.accept(progress);
+        else replay();
+    }
+    void replay() { restart=true; }
 
     void holdLeft(boolean held) { left=held; }
     void holdRight(boolean held) { right=held; }
+    void holdUp(boolean held) { up=held; }
+    void holdDown(boolean held) { down=held; }
+    void holdBoost(boolean held) { boost=held; }
+    boolean steeringVertically() { return progress!=null && (progress.swimming() || progress.grip>=0); }
     void jump() {
         if (!running) return;
-        if (finished()) restart=true;
+        if (finished()) continueGame();
         else jump=true;
     }
     void requestRespawn() {
         if (running && !finished()) {
-            left=right=jump=false;
+            left=right=up=down=boost=jump=false;
             respawn=true;
         }
     }
@@ -64,7 +75,7 @@ final class PlaySurface extends View {
         postOnAnimation(pump);
     }
     void pauseGame() {
-        running=left=right=jump=respawn=restart=false;
+        running=left=right=up=down=boost=jump=respawn=restart=false;
         removeCallbacks(pump);
     }
     void close() { closed=true; pauseGame(); }
@@ -83,6 +94,8 @@ final class PlaySurface extends View {
         final boolean pressed=ticks>0 && jump;
         if (ticks>0) jump=false;
         int direction=(right?1:0)-(left?1:0);
+        int vertical=(down?1:0)-(up?1:0);
+        boolean boosting=boost;
         final boolean retry=respawn, replay=restart;
         respawn=restart=false;
         final int target=slot;
@@ -97,7 +110,7 @@ final class PlaySurface extends View {
             try {
                 if (replay) level.restart();
                 else if (retry) level.respawn();
-                level.advance(retry || replay ? 0 : ticks,direction,!retry && !replay && pressed);
+                level.advance(retry || replay ? 0 : ticks,direction,vertical,!retry && !replay && pressed,boosting);
                 NativeLevel.Progress nextProgress=level.progress();
                 int[] origin=level.cameraView(w,h);
                 level.renderInto(origin[0],origin[1],w,h,pixels);
@@ -112,15 +125,17 @@ final class PlaySurface extends View {
                     boolean changed=progress==null || progress.score!=nextProgress.score || progress.coins!=nextProgress.coins ||
                             progress.starMask!=nextProgress.starMask || progress.checkpoint!=nextProgress.checkpoint ||
                             progress.lives!=nextProgress.lives || progress.health!=nextProgress.health ||
-                            progress.outcome!=nextProgress.outcome;
+                            progress.outcome!=nextProgress.outcome || progress.airPermille/100!=nextProgress.airPermille/100 ||
+                            progress.swimming()!=nextProgress.swimming();
                     progress=nextProgress;
                     if (changed) {
                         reportProgress.accept(progress);
-                        String state=progress.outcome==NativeLevel.COMPLETE ? " Level complete. Tap to play again." :
+                        String state=progress.outcome==NativeLevel.COMPLETE ? " Level complete. Tap to continue." :
                                 progress.outcome==NativeLevel.GAME_OVER ? " Game over. Tap to play again." : "";
-                        setContentDescription("Playable level 1. Money "+progress.score+". Coins "+progress.coins+
+                        setContentDescription("Playable level "+stage+". Money "+progress.score+". Coins "+progress.coins+
                                 " of "+progress.totalCoins+". Stars "+progress.starCount()+" of "+Integer.bitCount(progress.starSlots)+
-                                ". Lives "+progress.lives+". Hearts "+progress.health+"."+state);
+                                ". Lives "+progress.lives+". Hearts "+progress.health+"."+
+                                (progress.swimming() ? " Oxygen "+progress.airPermille/10+"%." : "")+state);
                     }
                     if (running) postOnAnimation(pump);
                 });

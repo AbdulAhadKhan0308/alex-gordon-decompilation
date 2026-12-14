@@ -107,9 +107,7 @@ public class ViewerTest {
             v.stop();
         }
         GameFolder playFolder=new GameFolder(ctx.getContentResolver(),tree);
-        try (NativeLevel playable = playFolder.load(true)) {
-            PairReference.checkPlay(playable,playFolder.loadHud());
-        }
+        PairReference.checkStages(playFolder);
         Uri wrong = DocumentsContract.buildTreeDocumentUri(AUTH,"id:design1");
         IOException missing = assertThrows(IOException.class,() -> new GameFolder(ctx.getContentResolver(),wrong).load());
         assertTrue(missing.getMessage().contains("maps/map1-1.map"));

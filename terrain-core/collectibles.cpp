@@ -15,12 +15,12 @@ namespace {
 constexpr unsigned lucky_star=18;
 struct Placement { unsigned kind, star_bit; float x, y; };
 
-std::optional<Placement> placement(const Bytes& bytes, Block instance) {
+std::optional<Placement> placement(const Bytes& bytes, Block instance, const char* layer) {
     detail::Reader f(bytes, instance.payload, instance.end);
     f.skip(30); // Two-byte prefix, then four sets of RGBA + additive RGB.
     std::optional<float> x, y;
     std::optional<unsigned> kind, slot;
-    bool coins_layer = false;
+    bool correct_layer = false;
     float angle = 0;
     while (!f.done()) {
         auto p = detail::property(f);
@@ -33,7 +33,7 @@ std::optional<Placement> placement(const Bytes& bytes, Block instance) {
             else angle = p.number;
         } else if (p.id == 51) {
             p.expect(9);
-            coins_layer = p.text == "coins";
+            correct_layer = p.text == layer;
         } else if (p.id == 75) {
             p.expect(6);
             kind = p.integer;
@@ -43,8 +43,8 @@ std::optional<Placement> placement(const Bytes& bytes, Block instance) {
         }
     }
     if (!kind) throw std::runtime_error("missing collectible subtype");
-    if (*kind > 1 && *kind!=lucky_star) return std::nullopt;
-    if (!x || !y || angle != 0 || !coins_layer) throw std::runtime_error("unsupported collectible placement");
+    if (*kind > 13 && *kind!=lucky_star) return std::nullopt;
+    if (!x || !y || angle != 0 || !correct_layer) throw std::runtime_error("unsupported collectible placement");
     if (*kind==lucky_star && (!slot || *slot>=3)) throw std::runtime_error("invalid level star slot");
     return Placement{*kind,*kind==lucky_star ? 1u<<*slot : 0u,*x,*y};
 }
@@ -64,40 +64,53 @@ Collectible prototype(const detail::AnimationIni& ini, std::string_view section)
 }
 
 LevelCollectibles read_collectibles(const Bytes& bytes, const Map& map, const Bytes& ini) {
-    detail::AnimationIni config(ini,"collectible",{"coin_small","coin_big","lucky_star"});
-    constexpr std::array<std::string_view,3> sections{"coin_small","coin_big","lucky_star"};
-    std::array<std::optional<Collectible>,3> styles;
+    const std::initializer_list<std::string_view> sections={"coin_small","coin_big","diamond1","diamond2",
+        "diamond3","diamond4","eye","ring","crown","goblet","star1","star2","life","armor","lucky_star"};
+    detail::AnimationIni config(ini,"collectible",sections);
+    std::array<std::optional<Collectible>,15> styles;
+    auto style=[&](unsigned which) -> const Collectible& {
+        auto& item=styles.at(which);
+        if (!item) {
+            item=prototype(config,sections.begin()[which]);
+            if (which==14) item->kind=Collectible::star;
+            else if (which==13) item->kind=Collectible::heart;
+            else if (which==12) item->kind=Collectible::extra_life;
+            else if (which>=2) item->kind=Collectible::treasure;
+        }
+        return *item;
+    };
     LevelCollectibles level;
-    detail::visit_layer_type(bytes,map,"coins",1103,[&](unsigned index, Block instance) {
-        auto p = placement(bytes,instance);
+    for (const char* layer:{"under_decor1","under_decor2","coins"})
+    detail::visit_layer_type(bytes,map,layer,1103,[&](unsigned index, Block instance) {
+        auto p = placement(bytes,instance,layer);
         if (!p) return;
         // Property 75 selects the bonus descriptor, not the MAP editor sprite.
-        unsigned which=p->star_bit ? 2 : p->kind;
-        auto& style = styles[which];
-        if (!style) style = prototype(config,sections[which]);
-        if (p->star_bit) {
+        const auto& item=style(p->star_bit ? 14 : p->kind);
+        if (item.kind==Collectible::star) {
             if (level.star_slots & p->star_bit) throw std::runtime_error("duplicate level star slot");
             level.star_slots |= p->star_bit;
-        } else ++level.total_coins;
-        level.items.push_back(*style);
+        }
+        if (item.kind==Collectible::coin) ++level.total_coins;
+        if (item.kind==Collectible::coin || item.kind==Collectible::treasure) ++level.total_treasure;
+        level.items.push_back(item);
         auto& c = level.items.back();
         c.instance = index;
         c.star_bit = p->star_bit;
         c.x = p->x;
         c.y = p->y;
     });
-    level.drop_styles={prototype(config,"coin_small"),prototype(config,"coin_big")};
+    level.drop_styles={style(0),style(1),style(12),style(13)};
     return level;
 }
 
 void LevelCollectibles::drop(Point at, int count, int a0, int a1, std::uint32_t& rng) {
-    if (drop_styles.size()!=2) throw std::runtime_error("collectible drop styles not loaded");
+    if (drop_styles.size()!=4) throw std::runtime_error("collectible drop styles not loaded");
     auto rand15=[&]{ rng=rng*214013u+2531011u; return int((rng>>16)&0x7fff); };
     constexpr double pi=3.14159265358979323846;
     for (int i=0;i<count;++i) {
         // turtle.ini mix per 1000: life 5, armor 20, coin_big 100, coin_small the rest.
-        // Port choice: life and armor become small coins until those pickups exist.
-        Collectible c=drop_styles[rand15()%1000<100 ? 1 : 0];
+        int roll=rand15()%1000;
+        Collectible c=drop_styles[roll<5 ? 2 : roll<25 ? 3 : roll<125 ? 1 : 0];
         double angle=(a0+(a1-a0)*(rand15()/32768.0))*pi/180;
         // Port inference from footage 3:34: coins peak 100-150 px up and land within about 150 px.
         double speed=9+4*(rand15()/32768.0);
@@ -122,9 +135,10 @@ void LevelCollectibles::step_loose(const std::vector<Segment>& lines) {
     }
 }
 
-void LevelCollectibles::collect(Rect p) {
+LevelCollectibles::Pickups LevelCollectibles::collect(Rect p) {
+    Pickups picked;
     if (p.w < 0 || p.h < 0) throw std::runtime_error("negative player contact box");
-    if (p.w == 0 || p.h == 0) return;
+    if (p.w == 0 || p.h == 0) return picked;
     for (auto& c : items) {
         // Port choice: a short delay so a burst is visible before Alex, standing on the spot, sweeps it up.
         if (c.loose && c.age<25) continue;
@@ -134,10 +148,16 @@ void LevelCollectibles::collect(Rect p) {
         // 0x45b570 rejects non-player contacts and disables the picked item;
         // 0x410980 increments the placed-bonus count and adds its unsigned INI score.
         c.collected = true;
-        if (c.star_bit) stars |= c.star_bit;
-        else if (!c.loose) ++coins;
+        if (c.kind==Collectible::star) stars |= c.star_bit;
+        else if (c.kind==Collectible::extra_life) ++picked.lives;
+        else if (c.kind==Collectible::heart) ++picked.hearts;
+        else if (!c.loose) {
+            if (c.kind==Collectible::coin) ++coins;
+            ++treasure;
+        }
         score += c.score;
     }
+    return picked;
 }
 
 void draw_collectibles(Image& target, Rect view, const LevelCollectibles& level, const CollectibleSpriteLookup& lookup,

@@ -117,6 +117,46 @@ void shake() {
     check(cam.shake_x==0 && cam.shake_y==0 && after.x==still.x && after.y==still.y && cam.x==0,"shake ends at rest");
 }
 
+void swimming() {
+    Game game;
+    auto& hero=game.hero;
+    hero=hero_at({0,64});
+    hero.standing_body=hero.body;
+    hero.swim_body={-56,-67,130,40};
+    hero.grounded=false;
+    game.water.surface=0;
+    game.spawn={0,-100};
+    for (int i=0;i<60;++i) step_game(game,{1,1});
+    check(hero.swimming && hero.body.h==40 && !hero.grounded && hero.position.y>125 && hero.air<hero.full_air,
+          "dives need a swim body, independent vertical steering and oxygen");
+    step_game(game,{1,0,true});
+    check(hero.swimming,"jump escaped from deep water");
+    game.water.springs.push_back({int(hero.position.x),int(hero.position.y)-50,10,10});
+    step_game(game,{});
+    check(hero.air==hero.full_air,"overlapping a spring must refill air");
+    game.water.springs.clear();
+    for (int i=0;i<100;++i) step_game(game,{0,-1});
+    check(hero.swimming && hero.position.y>=47 && hero.position.y<50 && hero.air==hero.full_air,
+          "swimming up must stop at the surface");
+    game.lines={{80,-32,-80,-32,160,3}};
+    hero.position.x=0;
+    step_game(game,{0,0,true});
+    check(hero.swimming,"a low ceiling must prevent a standing jump");
+    game.lines.clear();
+    step_game(game,{0,0,true});
+    check(!hero.swimming && hero.body.h==130 && hero.velocity.y<0,"a clear surface allows a jump");
+
+    game.water.surface.reset();
+    game.water.springs={{500,0,30,180}};
+    step_game(game,{});
+    hero.air=2;
+    step_game(game,{1,0,false,true});
+    check(hero.dying && !game.health,"running out of air must start the loss of one life");
+    for (int i=0;i<100;++i) step_game(game,{});
+    check(game.lives==2 && game.health==4 && !hero.dying && hero.swimming && hero.air>3900,
+          "underwater retry must restore air, movement and health");
+}
+
 Bytes read(const std::filesystem::path& path) {
     std::ifstream f(path,std::ios::binary);
     if (!f) throw std::runtime_error("cannot read "+path.string());
@@ -232,6 +272,7 @@ int main(int argc,char** argv) {
         patrol();
         contact();
         shake();
+        swimming();
         if (argc==2) installed(argv[1]);
         else if (argc!=1) throw std::runtime_error("usage: actors_test [GAME_DATA_DIRECTORY]");
         std::cout<<"Turtle patrol, stomp, side hit, coin drop and level exit checks passed\n";

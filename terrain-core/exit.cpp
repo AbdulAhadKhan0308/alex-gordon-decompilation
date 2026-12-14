@@ -285,7 +285,7 @@ void step_exit(LevelExit& e, PlatformPlayer& hero) {
     emit_ambient(e);
     // 0x4126b0 win states: wait on the ground for the gate, play [win] once, then 150 ticks to the banner.
     switch (e.hero_stage) {
-        case 1: if (e.state==3 && hero.grounded) { e.hero_stage=2; hero.cheering=true; } break;
+        case 1: if (e.state==3 && (hero.grounded || hero.swimming)) { e.hero_stage=2; hero.cheering=true; } break;
         case 2: if (hero.finished) { e.hero_stage=3; e.outro=0; } break;
         case 3: if (e.outro<150 && ++e.outro==150) e.complete=true; break;
         default: break;

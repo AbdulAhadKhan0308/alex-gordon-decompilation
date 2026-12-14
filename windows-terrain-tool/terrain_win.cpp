@@ -207,14 +207,23 @@ int main(int argc, char** argv) {
                     draw_game(img,{view.x,view.y,800,600},game,load);
                     save_png(std::move(img),out);
                 } else {
-                    int ticks=integer(word.c_str()), direction, jump;
-                    if (!(std::cin>>direction>>jump) || ticks<0 || direction<-1 || direction>1 || (jump!=0 && jump!=1))
-                        throw std::runtime_error("expected: TICKS DIRECTION(-1..1) JUMP(0/1)");
-                    for (int i=0;i<ticks;++i) step_game(game,direction,i==0 && jump);
+                    int ticks, x, y=0, jump, boost=0;
+                    if (word=="move") {
+                        if (!(std::cin>>ticks>>x>>y>>jump>>boost))
+                            throw std::runtime_error("expected: move TICKS X Y JUMP BOOST");
+                    } else {
+                        ticks=integer(word.c_str());
+                        if (!(std::cin>>x>>jump)) throw std::runtime_error("expected: TICKS DIRECTION JUMP");
+                    }
+                    if (ticks<0 || x<-1 || x>1 || y<-1 || y>1 || jump<0 || jump>1 || boost<0 || boost>1)
+                        throw std::runtime_error("invalid tick count, direction or button");
+                    for (int i=0;i<ticks;++i) step_game(game,{x,y,i==0 && jump,boost!=0});
                 }
                 const auto& p=game.hero;
                 std::cout<<"tick "<<game.ticks<<" alex "<<p.position.x<<","<<p.position.y<<" hearts "<<game.health
-                         <<" lives "<<game.lives<<" money "<<game.loot.score<<" exit "<<game.exit.state
+                         <<" lives "<<game.lives<<" money "<<game.loot.score<<" stars "<<game.loot.stars
+                         <<" checkpoint "<<game.checkpoints.current<<" grounded "<<p.grounded
+                         <<" grip "<<p.grip<<" swimming "<<p.swimming<<" air "<<p.air<<" exit "<<game.exit.state
                          <<" outcome "<<int(game.outcome)<<"\n";
             }
             return 0;

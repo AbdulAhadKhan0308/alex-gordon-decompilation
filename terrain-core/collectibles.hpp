@@ -12,6 +12,7 @@ struct Collectible {
     int frames, offset_x, offset_y, duration_ticks;
     Rect body;                  // Contact box relative to the anchor, from bonus.ini.
     unsigned score;
+    enum Kind { coin, treasure, extra_life, heart, star } kind{coin};
     unsigned star_bit{};        // Zero for coins, or 1 << slot (MAP property 157).
     bool collected{};
     bool loose{};               // Dropped by a defeated enemy: falls and is not part of the placed tally.
@@ -21,10 +22,11 @@ struct Collectible {
 
 struct LevelCollectibles {
     std::vector<Collectible> items;
-    unsigned total_coins{}, star_slots{};
-    unsigned coins{}, stars{}, score{};
-    std::vector<Collectible> drop_styles;   // bonus.ini coin_small, coin_big
-    void collect(Rect player_world_box);
+    unsigned total_coins{}, star_slots{}, total_treasure{};
+    unsigned coins{}, stars{}, score{}, treasure{};
+    std::vector<Collectible> drop_styles;
+    struct Pickups { int hearts{}, lives{}; };
+    Pickups collect(Rect player_world_box);
     // [drop_item] (turtle.ini): `count` coins fanned between angles a0 and a1 degrees (0 = right, 90 = up).
     void drop(Point at, int count, int a0, int a1, std::uint32_t& rng);
     // Loose items fall under gravity and settle on WRF lines.

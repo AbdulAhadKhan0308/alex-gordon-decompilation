@@ -4,6 +4,7 @@ import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import java.security.MessageDigest;
 import java.util.Arrays;
+import java.util.List;
 import java.util.Locale;
 
 final class PairReference {
@@ -51,7 +52,130 @@ final class PairReference {
         return pair;
     }
 
-    static void checkPlay(NativeLevel level, PlayHud hud) throws Exception {
+    static void checkStages(GameFolder folder) throws Exception {
+        List<String> stages=folder.stages();
+        String second=folder.next("1-1",stages);
+        require("1-2".equals(second),"Supply both map1-1 and map1-2 MAP/WRF pairs to test progression");
+        NativeLevel.Progress cleared;
+        try (NativeLevel level=folder.load("1-1",true,null)) {
+            PlayHud hud=folder.loadHud("1-1");
+            checkPlay(level,hud);
+            cleared=firstCourse(level,hud);
+        }
+        try (NativeLevel level=folder.load(second,true,cleared)) {
+            require(level.progress().score==cleared.score && level.progress().lives==cleared.lives &&
+                    level.progress().checkpoint==0 && level.progress().starMask==0 && level.progress().coins==0 &&
+                    level.progress().totalCoins==270,"Expected carried money/lives and a fresh second level");
+            secondCourse(level);
+        }
+    }
+
+    // These runs use the same input batches as the live surface, from a fresh spawn to the actual banner.
+    private static void move(NativeLevel level,int ticks,int x,int y,boolean jump,boolean boost) throws Exception {
+        while (ticks>0) {
+            int batch=Math.min(12,ticks);
+            level.advance(batch,x,y,jump,boost);
+            jump=false;
+            ticks-=batch;
+        }
+    }
+
+    private static void run(NativeLevel level,int x,int ticks,boolean jump) throws Exception {
+        move(level,ticks,x,0,jump,false);
+    }
+
+    private static void renderPlay(NativeLevel level) throws Exception {
+        int[] origin=level.cameraView(412,540);
+        int[] frame=new int[412*540];
+        level.renderInto(origin[0],origin[1],412,540,frame);
+        require(Arrays.equals(frame,level.render(origin[0],origin[1],412,540)),"Play frame buffers differ");
+    }
+
+    private static NativeLevel.Progress firstCourse(NativeLevel level,PlayHud hud) throws Exception {
+        run(level,1,120,false);
+        for (int ticks:new int[]{119,98,95,108,96,140,140,120,108,132,120,95,140}) run(level,1,ticks,true);
+        run(level,0,50,false);
+        run(level,-1,100,false);
+        run(level,0,90,false);
+        run(level,1,335,false);
+        NativeLevel.Progress wet=level.progress();
+        require(wet.swimming() && wet.airPermille<1000,"First dive did not start the oxygen clock");
+        move(level,90,1,1,false,false);
+        move(level,135,1,0,false,true);
+        require(level.progress().airPermille<wet.airPermille-100,"Boost did not consume extra air");
+        int[] gauge=hudPixels(hud,level.progress());
+        checkHudColor(gauge[583*800+342],25,198,228,"Oxygen fill");
+        require((gauge[583*800+635]&255)<100,"Oxygen fill did not recede");
+        renderPlay(level);
+        move(level,85,0,-1,false,false);
+        require(level.progress().airPermille==1000,"Surfacing did not refill air");
+        run(level,1,95,true);
+        require(!level.progress().swimming() && level.playerAnchor()[0]>384,"Cannot jump out of the first basin");
+        run(level,1,120,true);
+        run(level,1,725,false);
+        run(level,1,130,true);
+        run(level,1,220,false);
+        require(level.progress().checkpoint==3 && level.progress().swimming(),"Missed the last checkpoint or second pool");
+        move(level,160,1,1,false,true);
+        move(level,225,1,0,false,true);
+        move(level,95,0,-1,false,false);
+        run(level,1,830,true);
+        NativeLevel.Progress done=level.progress();
+        require(done.outcome==NativeLevel.COMPLETE && done.lives==3,
+                "First course did not clear: "+Arrays.toString(level.playerAnchor()));
+        renderPlay(level);
+        int[] banner=hudPixels(hud,done);
+        require(gold(banner,68,732,261,302)>4000 && gold(banner,180,620,309,330)>150,
+                "Completion banner missing or misplaced");
+        return done;
+    }
+
+    private static void secondCourse(NativeLevel level) throws Exception {
+        run(level,-1,241,false);
+        require(level.progress().grip>=0,"Missed the first hanging rope");
+        move(level,240,0,1,false,false);
+        run(level,1,300,false);
+        run(level,1,190,true);
+        run(level,0,105,false);
+        run(level,-1,100,false);
+        run(level,-1,120,true);
+        run(level,1,115,false);
+        run(level,-1,75,false);
+        run(level,0,65,false);
+        run(level,1,315,false);
+        run(level,1,237,true);
+        run(level,1,265,true);
+        require(level.progress().checkpoint==2,"Missed lower checkpoint");
+        run(level,1,40,true);
+        run(level,0,60,false);
+        run(level,0,100,true);
+        run(level,-1,60,true);
+        run(level,0,45,false);
+        run(level,0,100,true);
+        run(level,0,60,true);
+        move(level,250,0,-1,false,false);
+        require(level.progress().grip>=0 && level.playerAnchor()[1]<-1400,"Could not climb the shaft");
+        run(level,1,743,true);
+        require(level.progress().grip>=0 && level.playerAnchor()[0]>650,"Could not cross the horizontal rope");
+        renderPlay(level);
+        run(level,1,197,true);
+        run(level,1,459,true);
+        require(level.progress().grip>=0 && level.playerAnchor()[0]>2100,"Could not ride the diagonal rope");
+        run(level,1,205,true);
+        run(level,1,122,true);
+        run(level,1,565,true);
+        move(level,105,1,1,false,false);
+        run(level,1,100,false);
+        move(level,160,0,1,false,false);
+        run(level,-1,35,false);
+        run(level,-1,1065,true);
+        NativeLevel.Progress done=level.progress();
+        require(done.outcome==NativeLevel.COMPLETE && done.checkpoint==3 && done.lives==4,
+                "Second course did not clear with the extra life: "+Arrays.toString(level.playerAnchor()));
+        renderPlay(level);
+    }
+
+    private static void checkPlay(NativeLevel level, PlayHud hud) throws Exception {
         require(Arrays.equals(level.playerAnchor(),new float[]{-5831,-33}),"Unexpected play spawn");
         require(Arrays.equals(level.cameraView(412,540),new int[]{-5831-206,-98-270}),
                 "Camera must start on the body centre: "+Arrays.toString(level.cameraView(412,540)));
@@ -167,13 +291,7 @@ final class PairReference {
                 fresh.health==4 && fresh.outcome==NativeLevel.PLAYING,"Restart must restore the fresh level");
         require(Arrays.equals(level.playerAnchor(),new float[]{-5831,-33}),"Restart must return Alex to the start");
 
-        // Banner: stage font centred near the middle (footage 5:16), continue line in the HUD font below it.
-        int[] playing=hudPixels(hud,fresh);
-        int[] done=hudPixels(hud,new NativeLevel.Progress(new int[]{0,177,0,7,0,0,3,4,NativeLevel.COMPLETE,100}));
-        int idle=gold(playing,68,732,261,302), headline=gold(done,68,732,261,302), line=gold(done,180,620,309,330);
-        require(idle==0 && headline>4000 && line>150,
-                "LEVEL COMPLETE! banner missing or misplaced: "+headline+" headline, "+line+" subtitle pixels");
-        require(gold(done,0,800,200,250)<50,"Banner drawn too high");
+        require(gold(hudPixels(hud,fresh),68,732,261,302)==0,"Restart left the banner visible");
     }
 
     private static int gold(int[] hud,int x0,int x1,int y0,int y1) {
