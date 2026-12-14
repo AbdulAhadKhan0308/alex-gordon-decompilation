@@ -43,6 +43,13 @@ int main() {
           out.pixels[4].a==255 && out.pixels[5].a==127 && out.pixels[0].r==120);
     mask.pop_back();
     rejects([&]{ apply_mask(color,mask); });
+    mask.resize(18);
+    mask[2]=2; mask[16]=32; mask[17]=32;
+    for (auto n:{0,91,255,172}) mask.insert(mask.end(),{std::uint8_t(n),std::uint8_t(n),std::uint8_t(n),255});
+    apply_mask(color,mask);
+    check(!color.pixels[0].a && color.pixels[1].a==91 && color.pixels[3].a==172);
+    mask[19]=1;
+    rejects([&]{ apply_mask(color,mask); });
     const std::string ini="[default]\nbbx=-2\nbby=-9\nbbxs=4\nbbys=10\n"
                           "[stand]\nname=DATA\\Hero\\Still.tga\nframes=2\nsprx=-2\nspry=-8\n";
     const Bytes config(ini.begin(),ini.end());
@@ -71,6 +78,15 @@ int main() {
           runner.action==Action::stand && !runner.grounded);
     for (int i=0;i<12;i++) step_player(runner,arena,0,false);
     check(runner.grounded && runner.position.x==8 && runner.position.y==-100);
+    for (int i=0;i<42;++i) step_player(runner,arena,0,i==0);
+    step_player(runner,arena,0,true);
+    check(runner.action==Action::somersault && runner.velocity.y<0);
+    auto second=runner;
+    step_player(runner,arena,0,true);
+    step_player(second,arena,0,false);
+    check(runner.velocity.y==second.velocity.y && runner.jump_ticks==second.jump_ticks);
+    for (int i=0;i<40;++i) step_player(runner,arena,0,false);
+    check(runner.position.y<-460);
 
     // Level 1's first slope (WRF 11-13): flat, 37 degrees down to the right, flat. Near x=-4400 float
     // rounding exceeded the old time-based contact tolerance, so Alex froze or dropped through the slope.

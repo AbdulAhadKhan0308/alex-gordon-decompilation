@@ -52,6 +52,7 @@ final class GameFolder {
         return entries;
     }
 
+    // Also called synchronously by NativeLevel.open for the descriptors used by this map.
     private byte[] read(String path, boolean optional) throws IOException {
         String id = DocumentsContract.getTreeDocumentId(tree);
         String[] parts = path.split("/");
@@ -207,11 +208,7 @@ final class GameFolder {
         String stem="maps/map"+stage;
         byte[] map = read(stem+".map", false);
         byte[] wrf = read(stem+".wrf", !play);
-        byte[] ini = wrf == null ? null : read("objects/hero/cat.ini", false);
-        NativeLevel level = new NativeLevel(map, wrf, ini, play ? read("objects/bonus/bonus.ini",false) : null,
-                play ? read("objects/checkpoint/checkpoint.ini",false) : null,
-                play ? read("objects/turtle/turtle.ini",false) : null,
-                play ? read("objects/entrance/entrance.ini",false) : null,previous);
+        NativeLevel level = new NativeLevel(map,wrf,this,play,previous);
         boolean complete = false;
         try {
             for (String key : level.spriteKeys()) {

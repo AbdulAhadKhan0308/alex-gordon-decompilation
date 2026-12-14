@@ -81,7 +81,8 @@ public final class TerrainCheck extends Instrumentation {
                 return null;
             });
             code = Activity.RESULT_OK;
-            result.putString("result","PASS: viewer, HUD, star, checkpoints, damage, both swim basins, rope crossings and 1-1/1-2 clears");
+            result.putString("result","PASS: viewer, HUD, saves, swim, ropes, damage and campaign replays through "+
+                    (playFolder.stages().contains("1-3") ? "1-3" : "1-2"));
         } catch (Exception | AssertionError e) {
             result.putString("result","FAIL: "+android.util.Log.getStackTraceString(e));
         } finally {

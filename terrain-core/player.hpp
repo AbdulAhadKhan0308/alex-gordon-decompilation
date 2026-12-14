@@ -13,7 +13,7 @@ struct StandingPlayer {
 };
 
 enum class Action { stand, run, rise, fall, hurt, die, win, swim, swim_boost, swim_idle_in, swim_idle,
-                    vertical, horizontal, slide, ladder, count };
+                    vertical, horizontal, slide, ladder, tunnel, somersault, count };
 struct Controls {
     int x{}, y{};  // -1/0/1 per axis; down is positive
     bool jump{}, boost{};
@@ -27,10 +27,10 @@ struct Climb {
     Action pose;
     Point start, end;
     std::vector<Tile> pieces;
-    bool vertical() const { return pose==Action::vertical || pose==Action::ladder; }
+    bool vertical() const { return pose==Action::vertical || pose==Action::ladder || pose==Action::tunnel; }
     float height(float x) const { return start.y+(end.y-start.y)*(x-start.x)/(end.x-start.x); }
 };
-std::vector<Climb> read_climbs(const Bytes& bytes, const Map& map);
+std::vector<Climb> read_climbs(const Bytes& bytes, const Map& map, const std::vector<Segment>& lines);
 struct Animation {
     std::string sprite;
     int frames, offset_x, offset_y, duration_ticks;
@@ -41,6 +41,7 @@ struct PlatformPlayer {
     std::array<Animation,static_cast<unsigned>(Action::count)> animations;
     Action action=Action::stand;
     int direction=0, jump_ticks=0, phase=0;
+    bool air_jump=false, rolling=false;
     bool grounded=true, face_left=false;
     int boost_ticks=0, boost_total=0;     // stomp rebound thrust (0x41bed0)
     float boost_power=0;

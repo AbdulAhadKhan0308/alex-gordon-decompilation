@@ -73,6 +73,12 @@ final class PairReference {
                 require(expected.getMessage().contains("Map has changed"),"Unexpected save error: "+expected);
             }
             secondCourse(level);
+            cleared=level.progress();
+        }
+        String third=folder.next(second,stages);
+        if (third!=null) {
+            require("1-3".equals(third),"Unexpected campaign order after 1-2");
+            try (NativeLevel level=folder.load(third,true,cleared)) { thirdCourse(level); }
         }
     }
 
@@ -99,7 +105,7 @@ final class PairReference {
 
     private static NativeLevel.Progress firstCourse(NativeLevel level,PlayHud hud,PlaySave save) throws Exception {
         run(level,1,120,false);
-        for (int ticks:new int[]{119,98,95,108,96,140,140,120,108,132,120,95,140}) run(level,1,ticks,true);
+        for (int ticks:new int[]{119,98,95,204,140,140,120,108,132,120,95,140}) run(level,1,ticks,true);
         run(level,0,50,false);
         run(level,-1,100,false);
         run(level,0,90,false);
@@ -161,8 +167,7 @@ final class PairReference {
         run(level,1,115,false);
         run(level,-1,75,false);
         run(level,0,65,false);
-        run(level,1,315,false);
-        run(level,1,237,true);
+        run(level,1,552,false);
         run(level,1,265,true);
         require(level.progress().checkpoint==2,"Missed lower checkpoint");
         run(level,1,40,true);
@@ -191,6 +196,38 @@ final class PairReference {
         NativeLevel.Progress done=level.progress();
         require(done.outcome==NativeLevel.COMPLETE && done.checkpoint==3 && done.lives==4,
                 "Second course did not clear with the extra life: "+Arrays.toString(level.playerAnchor()));
+        renderPlay(level);
+    }
+
+    private static void thirdCourse(NativeLevel level) throws Exception {
+        run(level,1,258,false);
+        run(level,-1,372,false);
+        move(level,480,1,0,false,true);
+        move(level,65,1,-1,false,false);
+        run(level,1,430,true);
+        move(level,535,1,0,false,true);
+        move(level,45,0,-1,false,false);
+        run(level,0,100,true);
+        run(level,0,100,true);
+        run(level,1,180,true);
+        run(level,1,78,true);
+        run(level,0,35,false);
+        require(level.playerAnchor()[1]<-750,"Trampoline did not lift Alex over the central wall");
+        renderPlay(level);
+        run(level,1,130,false);
+        run(level,1,43,true);
+        run(level,1,402,true);
+        move(level,55,0,-1,false,false);
+        run(level,1,270,true);
+        move(level,405,1,0,false,true);
+        move(level,65,1,-1,false,false);
+        for (int ticks:new int[]{44,124,44,270}) run(level,1,ticks,true);
+        move(level,305,1,0,false,true);
+        move(level,65,1,-1,false,false);
+        for (int ticks:new int[]{43,104,380,45,103,48,829}) run(level,1,ticks,true);
+        NativeLevel.Progress done=level.progress();
+        require(done.outcome==NativeLevel.COMPLETE && done.checkpoint==5 && done.starCount()>0,
+                "Third course did not clear with the underwater star: "+Arrays.toString(level.playerAnchor()));
         renderPlay(level);
     }
 
@@ -253,9 +290,9 @@ final class PairReference {
         for (int i=0;i<3;i++) level.advance(12,0,false);
         // Take the upper route from the start. No position overrides: the ordinary jump
         // input must carry Alex through Lucky's trigger while he is still in the air.
-        // The sixth jump lands on the first turtle (a stomp rebound), and the later launches allow for it.
+        // Land on the first turtle and allow for its rebound.
         int tick=0;
-        for (int launch : new int[]{120,239,337,432,540,636,776,916,1036,1144,1276}) {
+        for (int launch : new int[]{120,239,337,432,636,776,916,1036,1144,1276}) {
             while (tick<launch) {
                 int n=Math.min(12,launch-tick);
                 level.advance(n,1,false);

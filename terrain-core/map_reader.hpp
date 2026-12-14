@@ -86,6 +86,12 @@ inline double number(const Property& p) {
     }
 }
 
+// Some MAP offsets are encoded as unsigned words even when the displacement is negative.
+inline float signed_offset(double value) {
+    if (value< -32768 || value>65535) throw std::runtime_error("invalid signed MAP offset");
+    return float(value>32767 ? value-65536 : value);
+}
+
 // The numeric properties of a placed instance, after its 30-byte colour prefix.
 inline std::map<unsigned,double> numeric_properties(const Bytes& bytes, Block instance) {
     Reader r(bytes,instance.payload,instance.end);

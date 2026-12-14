@@ -16,6 +16,7 @@ Rect hero_box(const PlatformPlayer& p) {
 }
 
 void respawn(Game& g) {
+    g.platforms.rider=-1;
     respawn_player(g.hero,g.checkpoints.respawn_anchor(g.spawn));
     // Port choice: snap like the camera's lock path rather than scrolling back across the level.
     g.camera.snap(camera_target(g.hero));
@@ -40,19 +41,21 @@ std::vector<std::string> campaign_stages(const Bytes& world) {
     return result;
 }
 
-Game open_game(const Bytes& bytes, const Map& map, std::vector<Segment> lines, const GameFiles& files) {
+Game open_game(const Bytes& bytes, const Map& map, std::vector<Segment> lines, const LoadData& load) {
     Game g;
-    auto start=standing_player(read_player_spawn(bytes,map),lines,files.cat);
+    auto cat=load("objects/hero/cat.ini");
+    auto start=standing_player(read_player_spawn(bytes,map),lines,cat);
     g.spawn=start.spawn;
-    g.hero=platform_player(start,files.cat);
+    g.hero=platform_player(start,cat);
     g.lines=std::move(lines);
     g.map_w=map.width;
     g.map_h=map.height;
-    g.loot=read_collectibles(bytes,map,files.bonus);
-    g.checkpoints=read_checkpoints(bytes,map,files.checkpoint);
-    g.turtles=read_turtles(bytes,map,files.turtle);
-    g.exit=read_exit(bytes,map,files.entrance);
-    g.climbs=read_climbs(bytes,map);
+    g.loot=read_collectibles(bytes,map,load("objects/bonus/bonus.ini"));
+    g.checkpoints=read_checkpoints(bytes,map,load("objects/checkpoint/checkpoint.ini"));
+    g.enemies=read_enemies(bytes,map,load);
+    g.exit=read_exit(bytes,map,load("objects/entrance/entrance.ini"));
+    g.climbs=read_climbs(bytes,map,g.lines);
+    g.platforms=read_platforms(bytes,map,g.lines);
     auto layers=read_scenery_layers(bytes,map);
     // A horizontal waterline spans the whole level, not just the 800-pixel scenery quad.
     // Lava also has a type-203 border; only the water artwork marks a swimmable surface.
@@ -78,16 +81,22 @@ Game open_game(const Bytes& bytes, const Map& map, std::vector<Segment> lines, c
 std::vector<std::string> game_sprite_keys(const Game& g) {
     std::vector<std::string> keys;
     for (unsigned i=0;i<g.hero.animations.size();++i) {
-        if (i>=unsigned(Action::vertical) && g.climbs.empty()) continue;
+        if (i>=unsigned(Action::vertical) && i<=unsigned(Action::tunnel) &&
+            std::none_of(g.climbs.begin(),g.climbs.end(),[i](const Climb& c) { return unsigned(c.pose)==i; })) continue;
         if (i>=unsigned(Action::swim) && i<unsigned(Action::vertical) && !g.water.surface && !g.water.submerged()) continue;
         keys.push_back(g.hero.animations[i].sprite);
     }
     for (const auto& c:g.climbs) for (const auto& t:c.pieces) keys.push_back(t.sprite);
+    for (const auto& platform:g.platforms.items) {
+        keys.push_back(platform.tile.sprite);
+        if (platform.kind==Platform::fragile) keys.push_back("objects/crack/crack");
+    }
+    if (!g.water.springs.empty()) keys.push_back("fx/bubble_big");
     for (const auto& c : g.loot.items) keys.push_back(c.sprite);
     for (const auto& c : g.loot.drop_styles) keys.push_back(c.sprite);
     if (!g.checkpoints.markers.empty())
         for (const auto& a : g.checkpoints.animations) keys.push_back(a.sprite);
-    for (const auto& k : turtle_sprite_keys(g.turtles)) keys.push_back(k);
+    for (const auto& k : enemy_sprite_keys(g.enemies)) keys.push_back(k);
     for (const auto& k : exit_sprite_keys(g.exit)) keys.push_back(k);
     for (const auto* groups : {&g.scenery.back,&g.scenery.front})
         for (const auto& grp : *groups) for (const auto& seg : grp.segments) {
@@ -103,21 +112,25 @@ void step_game(Game& g, Controls input) {
     auto& p=g.hero;
     if (g.outcome!=Game::playing) {
         // The world keeps moving behind the banner (gate sheen, turtles, scenery).
-        step_turtles(g.turtles,g.lines);
+        step_enemies(g.enemies,g.lines,p);
         step_exit(g.exit,p);
         step_scenery(g.scenery,{});
         ++g.outcome_ticks;
         ++g.ticks;
         return;
     }
+    auto fixed=g.lines.size();
+    g.platforms.advance(p,g.lines,g.ticks);
+    float previous_y=p.position.y;
     step_player(p,g.lines,input,g.water,g.climbs);
+    g.platforms.land(p,previous_y);
+    g.lines.resize(fixed);
     if (!p.air) g.health=0;
-    step_turtles(g.turtles,g.lines);
-    auto hit=touch_turtles(g.turtles,p);
-    const auto& tc=g.turtles.config;
-    if (hit.stomped) g.loot.drop(hit.at,hit.drops,tc.drop_angle0,tc.drop_angle1,g.turtles.rng);
-    if (hit.hurt) {
-        g.health=std::max(0,g.health-std::max(1,int(std::lround(tc.damage))));
+    step_enemies(g.enemies,g.lines,p);
+    auto hit=touch_enemies(g.enemies,p,input.boost && (input.x || input.y));
+    if (hit.drops) g.loot.drop(hit.at,hit.drops,hit.angle0,hit.angle1,g.enemies.rng);
+    if (hit.damage) {
+        g.health=std::max(0,g.health-hit.damage);
         if (!g.health) p.dying=true;
     }
     g.camera.follow(camera_target(p));
@@ -154,13 +167,13 @@ std::vector<int> save_progress(const Game& start, const Game& game) {
                             int(g.checkpoints.current),g.elapsed_ticks(),int(g.outcome)};
     for (const auto& marker:g.checkpoints.markers) saved.push_back(marker.clip!=0);
     for (const auto& item:g.loot.items) if (!item.loose) saved.push_back(item.collected);
-    for (const auto& turtle:g.turtles.list) saved.push_back(!turtle.active || turtle.state==16);
+    for (const auto& enemy:g.enemies.list) saved.push_back(!enemy.active || enemy.state==16);
     return saved;
 }
 
 void restore_progress(Game& start, Game& game, const std::vector<int>& saved) {
     const auto count=start.checkpoints.markers.size();
-    if (saved.size()!=9+count+start.loot.items.size()+start.turtles.list.size() ||
+    if (saved.size()!=9+count+start.loot.items.size()+start.enemies.list.size() ||
         saved[0]!=1 || saved[1]<0 || saved[2]<=0 || saved[3]<saved[1] || saved[4]<=0 ||
         saved[5]<1 || saved[5]>5 || saved[6]<0 || std::size_t(saved[6])>count || saved[7]<0 ||
         (saved[8]!=Game::playing && saved[8]!=Game::complete) ||
@@ -184,7 +197,7 @@ void restore_progress(Game& start, Game& game, const std::vector<int>& saved) {
         if (item.kind==Collectible::coin) ++game.loot.coins;
         if (item.kind==Collectible::coin || item.kind==Collectible::treasure) ++game.loot.treasure;
     }
-    for (auto& turtle:game.turtles.list) if (*flag++) turtle.active=false;
+    for (auto& enemy:game.enemies.list) if (*flag++) enemy.active=false;
     if (game.checkpoints.current) respawn(game);
     if (saved[8]==Game::complete) {
         game.outcome=Game::complete;
@@ -209,19 +222,41 @@ void draw_game(Image& img, Rect view, Game& g, const LoadSprite& load) {
     SceneryActor actor=[&](Image& out, Rect v, const SceneryQuad& q) { draw_exit(out,v,q,g.exit,load); };
     CollectibleSpriteLookup lookup=[&](const std::string& key) { return std::cref(load(key)); };
     draw_scenery(img,view,g.scenery.back,load,{},actor);
+    g.platforms.draw(img,view,load);
+    if (!g.water.springs.empty()) {
+        const auto& bubble=load("fx/bubble_big");
+        for (auto r:g.water.springs) {
+            for (int i=0;i<8;++i) {
+                unsigned age=unsigned((g.ticks+i*13)%104);
+                float x=r.x+r.w*(0.5f+0.3f*std::sin((age+i*17)*.12f));
+                float y=r.y+r.h*(1-age/104.f);
+                draw_player_frame(img,view,{x,y},bubble,1,0,-bubble.w/2,-bubble.h/2,false);
+            }
+        }
+    }
     draw_climbs(img,view,g.climbs,g.hero,load);
     for (const auto& m : g.checkpoints.markers) {
         const auto& a=g.checkpoints.animations[m.clip];
         draw_player_frame(img,view,m.anchor,load(a.sprite),a.frames,m.phase/1024,a.offset_x,a.offset_y,false);
     }
-    draw_turtles(img,view,g.turtles,lookup);
+    draw_enemies(img,view,g.enemies,lookup);
     const auto& p=g.hero;
     if (p.visible() || p.dying) {
         const auto& a=p.clip();
         const auto& strip=load(a.sprite);
         int ox=p.face_left ? 2*p.body.x+p.body.w-strip.w-a.offset_x : a.offset_x;
-        draw_player_frame(img,view,p.position,strip,a.frames,std::min(p.phase/1024,a.frames-1),ox,a.offset_y,
-                          p.face_left,hero_opacity(g.exit));
+        if (p.action==Action::somersault && a.frames==1) {
+            Tile turn{};
+            turn.x=p.position.x+ox+strip.w*.5f;
+            turn.y=p.position.y+a.offset_y+strip.h*.5f;
+            turn.width=float(strip.w); turn.height=float(strip.h);
+            turn.ox=-turn.width/2; turn.oy=-turn.height/2;
+            turn.flip_x=p.face_left;
+            turn.angle=(p.face_left ? 360.f : -360.f)*p.phase/1024;
+            turn.diffuse.fill({255,255,255,255});
+            draw_shaped(img,view,turn,strip,{},0);
+        } else draw_player_frame(img,view,p.position,strip,a.frames,std::min(p.phase/1024,a.frames-1),ox,a.offset_y,
+                                 p.face_left,hero_opacity(g.exit));
     }
     draw_collectibles(img,view,g.loot,lookup,g.ticks);
     draw_scenery(img,view,g.scenery.front,load,{},actor);

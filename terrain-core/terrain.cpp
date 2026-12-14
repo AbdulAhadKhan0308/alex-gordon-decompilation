@@ -390,12 +390,19 @@ void apply_mask(Image& img, const Bytes& tga) {
     unsigned id = r.u8(), cmap = r.u8(), type = r.u8();
     r.skip(9);
     unsigned w = r.u16(), h = r.u16(), depth = r.u8(), flags = r.u8();
-    if (cmap || type != 3 || depth != 8 || (flags & 0xc0) || int(w)!=img.w || int(h)!=img.h)
-        throw std::runtime_error("expected matching uncompressed 8-bit grayscale TGA mask");
+    const bool bgra=type==2 && depth==32;
+    if (cmap || (!bgra && (type!=3 || depth!=8)) || (flags & 0xc0) || int(w)!=img.w || int(h)!=img.h)
+        throw std::runtime_error("expected matching uncompressed grayscale TGA mask");
     r.skip(id);
     for (unsigned y=0; y<h; ++y) for (unsigned x=0; x<w; ++x) {
         unsigned row = flags & 32 ? y : h-1-y, col = flags & 16 ? w-1-x : x;
-        img.pixels[std::size_t(row)*w+col].a = r.u8();
+        auto alpha=r.u8();
+        if (bgra) {
+            // The crown's mask stores coverage in all three colour channels, with opaque alpha.
+            if (r.u8()!=alpha || r.u8()!=alpha) throw std::runtime_error("TGA mask is not grayscale");
+            r.skip(1);
+        }
+        img.pixels[std::size_t(row)*w+col].a=alpha;
     }
 }
 

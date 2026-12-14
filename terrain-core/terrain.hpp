@@ -8,6 +8,7 @@
 
 namespace ag {
 using Bytes = std::vector<std::uint8_t>;
+using LoadData = std::function<Bytes(const std::string& relative_path)>;
 
 struct Block { std::size_t payload, end; unsigned tag; };
 struct Map {

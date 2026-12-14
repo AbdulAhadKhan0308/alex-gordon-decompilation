@@ -20,6 +20,9 @@ constexpr double skin=0.002;
 // suffice; using the infinite line alone would snag Alex beyond platform ends.
 std::optional<Hit> sweep(Point position, Rect body, Point delta, const Segment& s) {
     if (s.tag & 0x10) return {};
+    const double x=double(position.x)+body.x,y=double(position.y)+body.y;
+    if (x+std::max(0.f,delta.x)+body.w<std::min(s.x1,s.x2) || x+std::min(0.f,delta.x)>std::max(s.x1,s.x2) ||
+        y+std::max(0.f,delta.y)+body.h<std::min(s.y1,s.y2) || y+std::min(0.f,delta.y)>std::max(s.y1,s.y2)) return {};
     const double dx=s.x2-s.x1, dy=s.y2-s.y1, len=std::hypot(dx,dy);
     if (!len) return {};
     const double hw=body.w*.5, hh=body.h*.5;
@@ -58,12 +61,12 @@ std::optional<Hit> sweep(Point position, Rect body, Point delta, const Segment& 
 // then moves the hero out by that depth. One-way lines keep their own rule above.
 bool push_out(Point& position, Point& v, Rect body, const Segment& s) {
     if (!(s.tag&1) || (s.tag&0x10)) return false;
-    const double dx=s.x2-s.x1, dy=s.y2-s.y1, len=std::hypot(dx,dy);
-    if (!len) return false;
     const double hw=body.w*.5, hh=body.h*.5;
     const double cx=position.x+body.x+hw, cy=position.y+body.y+hh;
     if (cx+hw<=std::min(s.x1,s.x2) || cx-hw>=std::max(s.x1,s.x2) ||
         cy+hh<=std::min(s.y1,s.y2) || cy-hh>=std::max(s.y1,s.y2)) return false;
+    const double dx=s.x2-s.x1, dy=s.y2-s.y1, len=std::hypot(dx,dy);
+    if (!len) return false;
     const double nx=dy/len, ny=-dx/len, reach=hw*std::abs(nx)+hh*std::abs(ny);
     const double depth=reach-((cx-s.x1)*nx+(cy-s.y1)*ny);
     if (depth<=skin || depth>=2*reach) return false;
@@ -115,8 +118,11 @@ void step_dry(PlatformPlayer& p, const std::vector<Segment>& lines, int dir, boo
     if (dir) p.face_left=dir<0;
     if (std::abs(v.x)<3) v.x=std::clamp(v.x+dir,-3.f,3.f);
     v.y+=0.6f;
-    if (jump && p.grounded) {
-        v.y-=3;
+    if (jump && (p.grounded || p.air_jump)) {
+        p.rolling=!p.grounded;
+        p.air_jump=p.grounded;
+        p.boost_ticks=0;
+        v.y=p.rolling ? -2.4f : v.y-3;
         p.jump_ticks=50;
     } else if (p.jump_ticks) {
         v.y+=(p.jump_ticks-- * -1.7f)*(1.f/50);
@@ -126,7 +132,10 @@ void step_dry(PlatformPlayer& p, const std::vector<Segment>& lines, int dir, boo
     }
 
     p.grounded=move_body(p.position,v,p.body,lines);
-    if (p.grounded) p.jump_ticks=p.boost_ticks=0;
+    if (p.grounded) {
+        p.jump_ticks=p.boost_ticks=0;
+        p.air_jump=p.rolling=false;
+    }
 }
 
 // Do not let changing from the low swim pose to the standing body lift the player through a ceiling.
@@ -187,6 +196,7 @@ void grab(PlatformPlayer& p, const std::vector<Climb>& climbs, Controls input) {
     for (unsigned i=0;i<climbs.size();++i) {
         const auto& c=climbs[i];
         if (p.grounded && !(c.pose==Action::ladder && input.y)) continue;
+        if (c.pose==Action::tunnel && (input.y>0 || !p.air_jump || p.velocity.y>0)) continue;
         if (c.vertical()) {
             if (std::abs(p.position.x-c.start.x)>p.body.w/2.f ||
                 hand<c.start.y-8 || hand>c.end.y+8) continue;
@@ -195,6 +205,7 @@ void grab(PlatformPlayer& p, const std::vector<Climb>& climbs, Controls input) {
                 std::abs(hand-c.height(p.position.x))>10) continue;
         }
         p.grip=int(i);
+        p.air_jump=p.rolling=false;
         p.swing=p.swing_speed=0;
         p.grounded=false;
         p.jump_ticks=p.boost_ticks=0;
@@ -205,7 +216,8 @@ void grab(PlatformPlayer& p, const std::vector<Climb>& climbs, Controls input) {
 
 bool climb(PlatformPlayer& p, const std::vector<Segment>& lines, const Climb& c, Controls input) {
     float hand=p.position.y+p.body.y+16;
-    if (input.jump || p.dying || p.winning || (input.y>0 && (!c.vertical() || hand>=c.end.y))) {
+    if (input.jump || p.dying || p.winning ||
+        (input.y>0 && (!c.vertical() || c.pose==Action::tunnel || hand>=c.end.y))) {
         p.grip=-1;
         p.release_ticks=15;
         p.velocity={};
@@ -219,7 +231,8 @@ bool climb(PlatformPlayer& p, const std::vector<Segment>& lines, const Climb& c,
             p.swing_speed=(p.swing_speed+(input.x*reach-p.swing)*0.01f)*0.94f;
             p.swing=std::clamp(p.swing+p.swing_speed,-reach,reach);
         }
-        p.velocity={c.start.x+p.swing-p.position.x,std::clamp(hand+input.y*2.5f,c.start.y,c.end.y)-hand};
+        float step=c.pose==Action::tunnel ? 0 : input.y*2.5f;
+        p.velocity={c.start.x+p.swing-p.position.x,std::clamp(hand+step,c.start.y,c.end.y)-hand};
     } else {
         float speed=c.pose==Action::slide ? (c.end.y>c.start.y ? 4.f : -4.f) : input.x*2.5f;
         float x=std::clamp(p.position.x+speed,c.start.x,c.end.x);
@@ -243,6 +256,7 @@ void step_player(PlatformPlayer& p, const std::vector<Segment>& lines, Controls 
         if (!p.dying && !p.winning && (water.submerged() ||
             (water.surface && centre>=*water.surface && p.velocity.y>=0))) {
             p.swimming=true;
+            p.air_jump=p.rolling=false;
             p.body=p.swim_body;
             p.grounded=false;
             p.jump_ticks=p.boost_ticks=p.idle_ticks=0;
@@ -262,7 +276,8 @@ void step_player(PlatformPlayer& p, const std::vector<Segment>& lines, Controls 
         if (input.x || input.y) next=input.boost ? Action::swim_boost : Action::swim;
         else if (p.idle_ticks<p.animations[unsigned(Action::swim_idle_in)].duration_ticks) next=Action::swim_idle_in;
         else next=Action::swim_idle;
-    } else next=p.grounded ? (input.x ? Action::run : Action::stand) :
+    } else if (p.rolling && p.velocity.y<0) next=Action::somersault;
+    else next=p.grounded ? (input.x ? Action::run : Action::stand) :
                              (p.velocity.y<0 ? Action::rise : Action::fall);
     if (next!=p.action) { p.action=next; p.phase=0; p.finished=false; }
     else if (p.grip<0 || p.velocity.x!=0 || p.velocity.y!=0) {

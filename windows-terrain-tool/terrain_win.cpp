@@ -185,9 +185,7 @@ int main(int argc, char** argv) {
             fs::path data=argv[2], file=argv[3];
             auto bytes=read(file); auto map=read_map(bytes);
             auto lines=read_wrf(read(fs::path(file).replace_extension(".wrf")));
-            auto obj=data/"objects";
-            auto game=open_game(bytes,map,std::move(lines),{read(obj/"hero"/"cat.ini"),read(obj/"bonus"/"bonus.ini"),
-                read(obj/"checkpoint"/"checkpoint.ini"),read(obj/"turtle"/"turtle.ini"),read(obj/"entrance"/"entrance.ini")});
+            auto game=open_game(bytes,map,std::move(lines),[&](const std::string& path) { return read(data/path); });
             Imaging imaging;
             SpriteStore store{data,{}};
             LoadSprite load=std::ref(store);

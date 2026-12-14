@@ -5,6 +5,7 @@
 #include "collectibles.hpp"
 #include "enemies.hpp"
 #include "exit.hpp"
+#include "platforms.hpp"
 #include "scenery.hpp"
 
 #include <cstdint>
@@ -18,11 +19,12 @@ struct Game {
     PlatformPlayer hero;
     Water water;
     std::vector<Climb> climbs;
+    Platforms platforms;
     LevelCollectibles loot;
     Checkpoints checkpoints;
     Scenery scenery;
     FollowCamera camera;
-    Turtles turtles;
+    Enemies enemies;
     LevelExit exit;
     // A fresh level shows "x3" lives and four hearts (footage 2:53; hero reset 0x412310 sets health 4.0).
     int lives{3}, health{4};
@@ -33,9 +35,8 @@ struct Game {
     int elapsed_ticks() const { return int(ticks-outcome_ticks); }
 };
 
-struct GameFiles { Bytes cat, bonus, checkpoint, turtle, entrance; };
 std::vector<std::string> campaign_stages(const Bytes& world);
-Game open_game(const Bytes& map_bytes, const Map& map, std::vector<Segment> lines, const GameFiles& files);
+Game open_game(const Bytes& map_bytes, const Map& map, std::vector<Segment> lines, const LoadData& load);
 std::vector<std::string> game_sprite_keys(const Game& game);
 // Player, turtles and their contacts, camera, Lucky, coins, the exit and scenery, then death and respawn.
 void step_game(Game& game, Controls input);

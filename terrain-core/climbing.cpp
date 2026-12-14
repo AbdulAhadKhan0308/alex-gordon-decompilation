@@ -7,7 +7,7 @@
 #include <stdexcept>
 
 namespace ag {
-std::vector<Climb> read_climbs(const Bytes& bytes, const Map& map) {
+std::vector<Climb> read_climbs(const Bytes& bytes, const Map& map, const std::vector<Segment>& lines) {
     // The first word of a placed tile is a one-based group reference. Adjacent ropes can be
     // only one tile apart; proximity alone cannot identify which pieces belong together.
     std::map<unsigned,Climb> groups;
@@ -52,6 +52,15 @@ std::vector<Climb> read_climbs(const Bytes& bytes, const Map& map) {
             }
         }
         result.push_back(std::move(c));
+    }
+    // The wells have no rope tiles. Their facing vertical walls form a 64-unit shaft.
+    for (const auto& a:lines) {
+        if (!(a.tag&1) || a.x1!=a.x2 || a.y2<=a.y1) continue;
+        for (const auto& b:lines) {
+            if (!(b.tag&1) || b.x1!=b.x2 || b.y2>=b.y1 || b.x1-a.x1!=64) continue;
+            float top=std::max(a.y1,b.y2), bottom=std::min(a.y2,b.y1);
+            if (bottom-top>80) result.push_back({Action::tunnel,{a.x1+32,top},{a.x1+32,bottom},{}});
+        }
     }
     return result;
 }

@@ -106,18 +106,30 @@ const ag::Image& play_frame(Scene& s, jint x, jint y, jint w, jint h) {
 }
 
 extern "C" JNIEXPORT jlong JNICALL
-Java_org_alexgordon_terrain_NativeLevel_open(JNIEnv* env, jclass, jbyteArray map, jbyteArray wrf, jbyteArray ini,
-                                           jbyteArray bonus, jbyteArray checkpoint, jbyteArray turtle,
-                                           jbyteArray entrance, jint money, jint lives) {
+Java_org_alexgordon_terrain_NativeLevel_open(JNIEnv* env, jclass, jbyteArray map, jbyteArray wrf, jobject folder,
+                                           jboolean playing, jint money, jint lives) {
     return jni<jlong>(env, 0, [&] {
         auto data = bytes(env, map);
         auto s = std::make_unique<Scene>();
         auto index = ag::read_map(data);
-        bool playing=bonus || checkpoint || turtle || entrance;
+        if (!folder) throw std::runtime_error("missing game folder");
+        auto cls=env->GetObjectClass(folder);
+        if (!cls) return jlong(0);
+        auto read=env->GetMethodID(cls,"read","(Ljava/lang/String;Z)[B");
+        if (!read) return jlong(0);
+        auto load=[&](const std::string& path) {
+            auto name=env->NewStringUTF(path.c_str());
+            if (!name) throw std::runtime_error("cannot allocate data path");
+            auto file=static_cast<jbyteArray>(env->CallObjectMethod(folder,read,name,JNI_FALSE));
+            env->DeleteLocalRef(name);
+            if (env->ExceptionCheck()) throw std::runtime_error("cannot read "+path);
+            auto result=bytes(env,file);
+            env->DeleteLocalRef(file);
+            return result;
+        };
         if (playing) {
             if (money<0 || lives<=0) throw std::runtime_error("invalid starting inventory");
-            s->start=ag::open_game(data,index,ag::read_wrf(bytes(env,wrf)),
-                                   {bytes(env,ini),bytes(env,bonus),bytes(env,checkpoint),bytes(env,turtle),bytes(env,entrance)});
+            s->start=ag::open_game(data,index,ag::read_wrf(bytes(env,wrf)),load);
             s->start->loot.score=unsigned(money);
             s->start->lives=lives;
             for (const auto& k : ag::game_sprite_keys(*s->start)) s->keys.insert(k);
@@ -125,8 +137,8 @@ Java_org_alexgordon_terrain_NativeLevel_open(JNIEnv* env, jclass, jbyteArray map
         } else {
             s->tiles = ag::read_terrain(data, index);
             for (const auto& tile : s->tiles) s->keys.insert(tile.sprite);
-            if (wrf || ini) {
-                s->player=ag::standing_player(ag::read_player_spawn(data,index),ag::read_wrf(bytes(env,wrf)),bytes(env,ini));
+            if (wrf) {
+                s->player=ag::standing_player(ag::read_player_spawn(data,index),ag::read_wrf(bytes(env,wrf)),load("objects/hero/cat.ini"));
                 s->keys.insert(s->player->sprite);
             }
         }

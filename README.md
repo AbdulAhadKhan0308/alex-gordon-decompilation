@@ -5,7 +5,7 @@ swim, climb ropes, collect items, wake Lucky to set a checkpoint, stomp or avoid
 the turtles, and finish at the exit door. It uses the original files
 you select, not bundled artwork. The Windows inspector and Android use the
 same C++ core. The Java reference reader is for verification only.
-There are input-only completion checks for 1-1 and 1-2. Other numbered maps can be
+There are input-only completion checks for 1-1, 1-2 and 1-3. Other numbered maps can be
 selected for testing, but loading them does not mean their mechanics are complete.
 
 This repository tracks source, tests, and the Gradle wrapper. Build products
@@ -84,7 +84,7 @@ The app needs Android 8.0+ and an `arm64-v8a` phone or `x86_64` emulator.
    storage or network permissions and bundles no game assets.
 5. To **Play level 1**, also supply the following files from your installation:
    - Under `objects\hero\normal`: `run`, `jump_up`, `jump_down`, `idle3_in`
-     (the hit pose), `death`, `victory`, `swim`, `water_idle` and `water_idle_in`, each as a `.jpg` plus its
+     (the hit pose), `death`, `victory`, `jump2`, `swim`, `water_idle` and `water_idle_in`, each as a `.jpg` plus its
      corresponding `_<name>.tga` mask.
    - Under `objects\bonus`: `bonus.ini` and the `coin_small`, `coin_big`, `life`, `hit` and
      `superstar` sheets, each as a `.jpg` and its `_<name>.tga` mask.
@@ -104,10 +104,13 @@ The app needs Android 8.0+ and an `arm64-v8a` phone or `x86_64` emulator.
      full, including `maps\map.map` for the main campaign order.
 
    Hold **Left** or **Right**, then tap **Jump**. On a PC emulator the arrow
-   keys (or WASD) and Space also work. In water steer with all four directions,
+   keys (or WASD) and Space also work. Press **Jump** again during a jump
+   for a second jump. In water steer with all four directions,
    hold **Boost** (Ctrl) to swim faster, and use **Jump** near the surface
-   to leave the water. Climb a vertical rope with **Up/Down**, swing with
+   to leave the water. Boosting into fish defeats them. Bubble springs restore
+   air in submerged stages. Climb a vertical rope with **Up/Down**, swing with
    **Left/Right**, and jump off. Use **Down** to release a horizontal rope.
+   Jump repeatedly inside a narrow shaft to climb, or on weak tiles to break through.
    Touch a sleeping Lucky to wake him and
    set your checkpoint. Land on a turtle to stun it and scatter coins; touching
    one from the side costs a heart. With no hearts left Alex loses a life and
@@ -167,7 +170,8 @@ HUD numeral and retries without collecting it twice. It then runs into that
 turtle's side and expects exactly one lost heart. The final checks play from spawn
 through both pools and the exit, check the real completion banner, transfer the
 inventory into 1-2, then cross the vertical, horizontal and diagonal ropes and
-finish at its door. No debug positioning or forced victories are used. A desktop
+finish at its door. When 1-3 is installed, the check plays that stage through the
+springboards and double jumps to its exit too. No debug positioning or forced victories are used. A desktop
 JVM/Android framework simulation is a separate check; it does not prove the
 APK ran on a phone.
 
@@ -329,6 +333,11 @@ contact commit `0x414540`
 - [Climbing](terrain-core/climbing.cpp): type 1109 pieces refer to their group
   by the leading one-based word. Properties 100 and 101 distinguish ladders and
   orientation. Swing and slide motion are port approximations.
+- [Platforms](terrain-core/platforms.cpp): moving platforms use their signed
+  MAP travel and timing, and springboards use the placed impulse and thrust.
+  Fragile and falling floors take their collision surfaces with them instead of
+  leaving invisible ground. Motion curves and breaking after three impacts
+  are approximations; the springs on 1-3 and lifts on 1-4 are visible in the recording.
 - [Collectibles](terrain-core/collectibles.cpp): the first `coins` layer contains 148 small
   coins, 29 big coins and three level stars. Type 1103's property 75 selects
   the bonus descriptor. Subtype 18 uses `[lucky_star]` (`0x41038B`); property
@@ -404,7 +413,10 @@ contact commit `0x414540`
   circle `fx\water_caustics2.tga` and blend it as 2 x source x destination.
   Random phases use the game's own LCG with a fixed seed, so they will not line
   up with a particular Windows run.
-- [Turtles](terrain-core/enemies.cpp) (type 1107, `cWarrior` kind 7, `turtle.ini`):
+- [Enemies](terrain-core/enemies.cpp): read the local descriptor for each enemy
+  kind present. Walking enemies share patrol, contact and drop handling; fish,
+  sharks, birds and mines follow the placed paths. Specialized attacks and
+  exact path timing are incomplete. For turtles (1107, `cWarrior` kind 7, `turtle.ini`):
   each idles 2 s (MAP 140) with a random idle clip, then walks at up to 0.7 units/tick
   to the far end of its MAP 54 range, turning early at walls and ledges. The art
   faces left and is mirrored when walking right. Landing with the feet above 80%

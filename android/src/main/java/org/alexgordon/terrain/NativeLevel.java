@@ -9,14 +9,12 @@ final class NativeLevel implements AutoCloseable {
     private long handle;
     final long mapSignature;
 
-    NativeLevel(byte[] map, byte[] wrf, byte[] ini, byte[] bonus, byte[] checkpoint, byte[] turtle, byte[] entrance,
-                Progress previous)
-            throws IOException {
+    NativeLevel(byte[] map, byte[] wrf, GameFolder folder, boolean play, Progress previous) throws IOException {
         CRC32 crc=new CRC32();
         crc.update(map);
         if (wrf!=null) crc.update(wrf);
         mapSignature=crc.getValue();
-        handle = open(map,wrf,ini,bonus,checkpoint,turtle,entrance,
+        handle = open(map,wrf,folder,play,
                 previous==null ? 0 : previous.score,previous==null ? 3 : previous.lives);
     }
     String[] spriteKeys() throws IOException { return keys(handle); }
@@ -58,8 +56,8 @@ final class NativeLevel implements AutoCloseable {
     @Override public void close() { dispose(handle); handle = 0; }
 
     static native String[] campaign(byte[] world) throws IOException;
-    private static native long open(byte[] map, byte[] wrf, byte[] ini, byte[] bonus, byte[] checkpoint,
-                                    byte[] turtle, byte[] entrance, int money, int lives) throws IOException;
+    private static native long open(byte[] map, byte[] wrf, GameFolder folder, boolean play, int money, int lives)
+            throws IOException;
     private static native int step(long handle, int ticks, int x, int y, boolean jump, boolean boost) throws IOException;
     private static native void respawnAtCheckpoint(long handle) throws IOException;
     private static native void restartLevel(long handle) throws IOException;

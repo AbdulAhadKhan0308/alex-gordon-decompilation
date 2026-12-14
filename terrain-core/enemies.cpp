@@ -17,15 +17,16 @@ float real(const detail::AnimationIni& ini, const char* key, const char* section
     const auto& text=ini.value(key,section);
     std::size_t used=0;
     float v=std::stof(text,&used);
-    if (used!=text.size() || !std::isfinite(v)) throw std::runtime_error(std::string("invalid turtle value: ")+key);
+    if (used!=text.size() || !std::isfinite(v) || std::abs(v)>10000)
+        throw std::runtime_error(std::string("invalid enemy value: ")+key);
     return v;
 }
 
 // 0x440580 / 0x440700: a wall just ahead, or no floor within 72 units below the next step.
-bool blocked(const Turtle& t, const TurtleConfig& c, const std::vector<Segment>& lines) {
-    Point probe{t.position.x,t.position.y-2}, step{t.facing*0.7f,0};
+bool blocked(const Enemy& t, const EnemyConfig& c, const std::vector<Segment>& lines) {
+    Point probe{t.position.x,t.position.y-2}, step{t.facing*c.max_velocity,0};
     move_body(probe,step,c.body,lines);
-    if (std::abs(probe.x-t.position.x)<0.35f) return true;
+    if (std::abs(probe.x-t.position.x)<c.max_velocity/2) return true;
     double x=t.position.x+t.facing*(c.body.w/2.0+2.8), top=t.position.y-4, bottom=t.position.y+72;
     for (const auto& s : lines) {
         if ((s.tag & 0x10) || s.x1==s.x2) continue;
@@ -37,59 +38,142 @@ bool blocked(const Turtle& t, const TurtleConfig& c, const std::vector<Segment>&
     return true;
 }
 
-void pick_idle(Turtles& all, Turtle& t) { t.clip=1+unsigned(all.rand15()%3); t.phase=0; }
-}
+void pick_idle(Enemies& all, Enemy& t) { t.clip=1+unsigned(all.rand15()%3); t.phase=0; }
 
-Turtles read_turtles(const Bytes& bytes, const Map& map, const Bytes& ini_bytes) {
-    Turtles all;
-    detail::visit_layer_type(bytes,map,"enemy",1107,[&](unsigned index, Block b) {
-        auto p=detail::numeric_properties(bytes,b);
-        if (p.count(145) && p[145]!=7) return;        // other cWarrior kinds are not in level 1
-        auto anchor=detail::placed_anchor(bytes,b,index,"enemy");
-        // MAP 54 is a 16-bit field holding a signed offset (65336 = -200).
-        long raw=p.count(54) ? long(p[54]) : 0;
-        int range=int(raw>32767 ? raw-65536 : raw);
-        Turtle t{};
-        t.instance=index;
-        t.position=anchor;
-        t.low=anchor.x+std::min(0,range);
-        t.high=anchor.x+std::max(0,range);
-        t.facing=range<1 ? -1 : 1;
-        t.state=3;
-        t.idle_time=p.count(140) ? int(p[140]) : 2000;
-        t.first_idle=p.count(53) && p[53]>0 ? int(p[53]) : t.idle_time;
-        t.clip=1;
-        all.list.push_back(t);
-    });
-    if (all.list.empty()) return all;
-    detail::AnimationIni ini(ini_bytes,"turtle",{"default","sleep","idle0","idle1","idle2","move","param","damage","drop_item"});
-    auto& c=all.config;
-    c.idle={clip(ini,"sleep"),clip(ini,"idle0"),clip(ini,"idle1"),clip(ini,"idle2")};
-    c.move=clip(ini,"move");
-    c.body={ini.integer("bbx","default"),ini.integer("bby","default"),ini.integer("bbxs","default",1,32767),ini.integer("bbys","default",1,32767)};
-    c.accel=real(ini,"accel","param"); c.max_velocity=real(ini,"max_velocity","param");
-    c.damp=real(ini,"damp","param"); c.gravity=real(ini,"gravity","param"); c.idle_damp=real(ini,"idle_damp","param");
+EnemyConfig config(Species kind,const LoadData& load) {
+    static const char* names[]={"dog/dog","panda/panda","hiena/hiena","archer/archer","hippo/hippo",
+        "beaver/beaver","hedgehog/hedgehog","turtle/turtle","fish/fish","shark/shark","fly_bird/fly_bird",
+        "fish/jump_fish","fly_bird/kamikaze","mine/mine"};
+    const auto* name=names[unsigned(kind)];
+    detail::AnimationIni ini(load(std::string("objects/")+name+".ini"),name,
+        {"default","sleep","idle","idle0","idle1","idle2","move","run","swim","param","damage","drop_item"});
+    EnemyConfig c;
+    const char* bounds=kind==Species::mine ? "idle" : "default";
+    c.body={ini.integer("bbx",bounds),ini.integer("bby",bounds),
+            ini.integer("bbxs",bounds,1),ini.integer("bbys",bounds,1)};
+    if (kind==Species::mine) {
+        c.move=clip(ini,"idle");
+        c.damage=1;
+        c.knock_x=c.knock_y=6;
+        return c;
+    }
+    if (kind<=Species::turtle) {
+        c.idle={clip(ini,"sleep"),clip(ini,"idle0"),clip(ini,kind==Species::dog ? "idle0" : "idle1"),
+                clip(ini,kind==Species::dog ? "idle0" : "idle2")};
+        c.move=clip(ini,"move");
+        c.accel=real(ini,"accel","param");
+        c.max_velocity=real(ini,"max_velocity","param");
+        c.damp=real(ini,"damp","param");
+        c.gravity=real(ini,"gravity","param");
+        c.idle_damp=real(ini,"idle_damp","param");
+        if (kind==Species::panda || kind==Species::dog || kind==Species::hiena) {
+            c.run=clip(ini,"run");
+            c.run_distance=real(ini,"run_dist","param");
+            c.run_accel=real(ini,"run_accel","param");
+            c.run_speed=real(ini,"max_run_velocity","param");
+            c.run_damp=real(ini,"run_damp","param");
+        }
+    } else {
+        c.move=clip(ini,"swim");
+        c.max_velocity=real(ini,"max_velocity_x","param");
+        c.run_distance=real(ini,"attack_dist","param");
+        c.run_speed=real(ini,"max_boost_x","param");
+    }
+    if (c.max_velocity<=0 || c.run_speed<0) throw std::runtime_error("invalid patrol speed");
     c.damage=real(ini,"coll_damage","damage"); c.impulse=real(ini,"impulse_vel","damage");
     c.impulse_ticks=ini.integer("impulse_time","damage",0,32767)*100/1000-1;
     c.knock_x=real(ini,"damage_vel_x","damage"); c.knock_y=real(ini,"damage_vel_y","damage");
     c.drop_min=ini.integer("min","drop_item",0,100); c.drop_delta=ini.integer("delta","drop_item",0,100);
     c.drop_angle0=ini.integer("a0","drop_item",-360,360); c.drop_angle1=ini.integer("a1","drop_item",-360,360);
-    for (auto& t : all.list) t.timer=t.idle_time-t.first_idle;
+    return c;
+}
+
+const Animation& current(const Enemy& t,const EnemyConfig& c) {
+    if (t.chasing && !c.run.sprite.empty()) return c.run;
+    return t.state==4 ? c.move : c.idle[t.clip];
+}
+
+void drift(Enemy& t,const EnemyConfig& c,const PlatformPlayer& hero) {
+    t.timer=(t.timer+10)%t.idle_time;
+    float wave=std::sin(6.2831853f*t.timer/t.idle_time);
+    t.position.y=t.origin.y+t.excursion.y*wave;
+    if (t.kind==Species::mine) {
+        t.position.x=t.origin.x+t.excursion.x*wave;
+        return;
+    }
+    float dx=hero.position.x-t.position.x;
+    if (t.kind==Species::jumping_fish && std::abs(dx)<160) t.position.y-=std::max(0.f,wave)*200;
+    if (t.kind==Species::shark && hero.swimming && std::abs(dx)<c.run_distance) {
+        t.facing=dx<0 ? -1 : 1;
+        t.chasing=true;
+    } else t.chasing=false;
+    if (t.low==t.high) { t.facing=dx<0 ? -1 : 1; return; }
+    t.position.x=std::clamp(t.position.x+t.facing*(t.chasing ? c.run_speed : c.max_velocity),t.low,t.high);
+    if (t.position.x==t.low || t.position.x==t.high) t.facing=-t.facing;
+}
+}
+
+Enemies read_enemies(const Bytes& bytes,const Map& map,const LoadData& load) {
+    Enemies all;
+    for (auto type:{1107u,1119u,1124u})
+    detail::visit_layer_type(bytes,map,"enemy",type,[&](unsigned index,Block b) {
+        auto p=detail::numeric_properties(bytes,b);
+        Enemy t{};
+        if (type==1107) {
+            int id=int(p.at(145));
+            if (id==8) return; // The supplied data has no jaguar descriptor.
+            if (id<0 || id>7) throw std::runtime_error("unknown walking enemy");
+            t.kind=Species(id);
+        } else if (type==1119) {
+            int id=int(p.at(139));
+            if (id<0 || id>4) throw std::runtime_error("unknown swimming or flying enemy");
+            t.kind=Species(unsigned(Species::fish)+id);
+        } else t.kind=Species::mine;
+        if (!all.configs.count(t.kind)) all.configs.emplace(t.kind,config(t.kind,load));
+        t.instance=index;
+        t.position=t.origin=detail::placed_anchor(bytes,b,index,"enemy");
+        float range=detail::signed_offset(p.at(54));
+        t.low=t.position.x+std::min(0.f,range);
+        t.high=t.position.x+std::max(0.f,range);
+        t.facing=range<1 ? -1 : 1;
+        t.state=type==1107 ? 3 : 4;
+        if (type==1107) {
+            t.idle_time=int(p.at(140));
+            t.first_idle=p.at(53)>0 ? int(p.at(53)) : t.idle_time;
+            t.timer=t.idle_time-t.first_idle;
+        } else {
+            t.excursion={range,detail::signed_offset(p.at(55))};
+            t.idle_time=int(p.at(type==1124 ? 159 : 141));
+            t.timer=int(p.at(53));
+            if (t.idle_time<=0) throw std::runtime_error("invalid patrol period");
+        }
+        t.clip=1;
+        all.list.push_back(t);
+    });
     return all;
 }
 
-std::vector<std::string> turtle_sprite_keys(const Turtles& all) {
+std::vector<std::string> enemy_sprite_keys(const Enemies& all) {
     std::vector<std::string> keys;
-    if (all.list.empty()) return keys;
-    for (const auto& a : all.config.idle) keys.push_back(a.sprite);
-    keys.push_back(all.config.move.sprite);
+    for (const auto& entry:all.configs) {
+        const auto& c=entry.second;
+        for (const auto& a:c.idle) if (!a.sprite.empty()) keys.push_back(a.sprite);
+        if (!c.run.sprite.empty()) keys.push_back(c.run.sprite);
+        keys.push_back(c.move.sprite);
+    }
     return keys;
 }
 
-void step_turtles(Turtles& all, const std::vector<Segment>& lines) {
-    const auto& c=all.config;
+void step_enemies(Enemies& all, const std::vector<Segment>& lines, const PlatformPlayer& hero) {
     for (auto& t : all.list) {
         if (!t.active) continue;
+        const auto& c=all.configs.at(t.kind);
+        if (t.kind>Species::turtle) {
+            drift(t,c,hero);
+            int span=c.move.frames*1024;
+            t.phase=(t.phase+span/c.move.duration_ticks)%span;
+            continue;
+        }
         if (t.state==16) {
             // 0x44a9f0: collision masks are cleared, so the stunned turtle falls through the floor.
             t.velocity.y+=c.gravity;
@@ -98,7 +182,10 @@ void step_turtles(Turtles& all, const std::vector<Segment>& lines) {
             if (++t.stunned_ticks>300) t.active=false;
             continue;
         }
-        if (t.state==3) {
+        float dx=hero.position.x-t.position.x;
+        t.chasing=c.run_distance>0 && std::abs(dx)<c.run_distance &&
+                  std::abs(hero.position.y-t.position.y)<c.body.h && dx*t.facing>0;
+        if (t.state==3 && !t.chasing) {
             t.velocity.x*=c.idle_damp;
             t.timer+=10;
             if (t.timer>=t.idle_time) {
@@ -109,18 +196,22 @@ void step_turtles(Turtles& all, const std::vector<Segment>& lines) {
                 t.phase=0;
             }
         } else {
-            t.velocity.x=std::clamp(t.velocity.x*c.damp+c.accel*t.facing,-c.max_velocity,c.max_velocity);
+            t.state=4;
+            float max=t.chasing ? c.run_speed : c.max_velocity;
+            float accel=t.chasing ? c.run_accel : c.accel;
+            t.velocity.x=std::clamp(t.velocity.x*(t.chasing ? c.run_damp : c.damp)+accel*t.facing,-max,max);
             bool past=t.facing>0 ? t.position.x>=t.high : t.position.x<=t.low;
             if (past || blocked(t,c,lines)) {
                 t.facing=-t.facing;
                 t.state=3;
+                t.chasing=false;
                 t.timer=0;
                 pick_idle(all,t);
             }
         }
         t.velocity.y+=c.gravity;
         move_body(t.position,t.velocity,c.body,lines);
-        const auto& a=t.state==4 ? c.move : c.idle[t.clip];
+        const auto& a=current(t,c);
         int span=a.frames*1024;
         t.phase+=span/a.duration_ticks;
         if (t.phase>=span) {
@@ -130,41 +221,49 @@ void step_turtles(Turtles& all, const std::vector<Segment>& lines) {
     }
 }
 
-TurtleContact touch_turtles(Turtles& all, PlatformPlayer& hero) {
-    TurtleContact result;
+EnemyContact touch_enemies(Enemies& all, PlatformPlayer& hero, bool boosting) {
+    EnemyContact result;
     if (hero.dying || hero.winning) return result;
-    const auto& c=all.config;
     double hx=hero.position.x+hero.body.x, hy=hero.position.y+hero.body.y;
     for (auto& t : all.list) {
         if (!t.active || t.state==16) continue;
+        const auto& c=all.configs.at(t.kind);
         double tx=t.position.x+c.body.x, ty=t.position.y+c.body.y;
         if (hx>=tx+c.body.w || tx>=hx+hero.body.w || hy>=ty+c.body.h || ty>=hy+hero.body.h) continue;
         double feet=hy+hero.body.h;
-        if (feet<ty+0.8*c.body.h) {
-            t.state=16;
-            t.velocity={0,-10};
-            t.stunned_ticks=0;
-            bounce_player(hero,c.impulse,c.impulse_ticks);
-            result.stomped=true;
+        bool swimmer=t.kind==Species::fish || t.kind==Species::shark || t.kind==Species::jumping_fish;
+        bool stomp=!swimmer && t.kind!=Species::mine && t.kind!=Species::hedgehog && feet<ty+0.8*c.body.h;
+        if (stomp || (swimmer && hero.swimming && boosting)) {
+            if (t.kind<=Species::turtle) {
+                t.state=16;
+                t.velocity={0,-10};
+                t.stunned_ticks=0;
+            } else t.active=false;
+            if (stomp) bounce_player(hero,c.impulse,c.impulse_ticks);
             result.drops=c.drop_min+((all.rand15()*c.drop_delta)>>15);
+            result.angle0=c.drop_angle0;
+            result.angle1=c.drop_angle1;
             result.at={t.position.x,float(ty)};
             return result;
         }
         double hero_centre=hx+hero.body.w/2.0, turtle_centre=tx+c.body.w/2.0;
         float kx=hero_centre>turtle_centre ? c.knock_x : -c.knock_x;
-        result.hurt=hit_player(hero,{kx,c.knock_y});
+        if (hit_player(hero,{kx,c.knock_y})) {
+            result.damage=std::max(1,int(std::lround(c.damage)));
+            if (t.kind==Species::mine) t.active=false;
+        }
         return result;
     }
     return result;
 }
 
-void draw_turtles(Image& out, Rect view, const Turtles& all, const CollectibleSpriteLookup& lookup) {
-    const auto& c=all.config;
+void draw_enemies(Image& out, Rect view, const Enemies& all, const CollectibleSpriteLookup& lookup) {
     for (const auto& t : all.list) {
         if (!t.active) continue;
-        const auto& a=t.state==4 ? c.move : c.idle[t.clip];
+        const auto& c=all.configs.at(t.kind);
+        const auto& a=current(t,c);
         const Image& strip=lookup(a.sprite);
-        if (strip.h%a.frames) throw std::runtime_error("invalid turtle strip");
+        if (strip.h%a.frames) throw std::runtime_error("invalid enemy strip: "+a.sprite);
         bool mirror=t.facing>0;
         int ox=mirror ? 2*c.body.x+c.body.w-strip.w-a.offset_x : a.offset_x;
         int frame=std::clamp(t.phase/1024,0,a.frames-1);
