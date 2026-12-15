@@ -10,6 +10,8 @@
 namespace ag {
 namespace {
 constexpr int full_health=4;
+constexpr int enemy_effect_time=1000, boots_time=2000;
+constexpr int save_version=4;
 // Port choice: the pause between the end of [die] and the respawn is not traced.
 constexpr int respawn_delay=50;
 
@@ -247,10 +249,10 @@ void step_game(Game& g, Controls input) {
         const auto items=g.loot.collect(box);
         g.lives+=items.lives;
         g.health=std::min(5,g.health+items.hearts);
-        if (items.freeze) g.freeze_ticks=1000;
-        if (items.sleep) g.sleep_ticks=1000;
-        if (items.lava) g.lava_ticks=2000;
-        if (items.ice) g.ice_ticks=2000;
+        if (items.freeze) g.freeze_ticks=enemy_effect_time;
+        if (items.sleep) g.sleep_ticks=enemy_effect_time;
+        if (items.lava) g.lava_ticks=boots_time;
+        if (items.ice) g.ice_ticks=boots_time;
     }
     g.loot.step_loose(g.lines);
     int door=g.exit.state;
@@ -278,8 +280,9 @@ void respawn_at_checkpoint(Game& g) {
 
 std::vector<int> save_progress(const Game& start, const Game& game) {
     const auto& g=game.outcome==Game::game_over || game.outcome==Game::failed ? start : game;
-    std::vector<int> saved={3,int(start.loot.score),start.lives,int(g.loot.score),g.lives,g.health,
-                            int(g.checkpoints.current),g.elapsed_ticks(),int(g.outcome)};
+    std::vector<int> saved={save_version,int(start.loot.score),start.lives,int(g.loot.score),g.lives,g.health,
+                            int(g.checkpoints.current),g.elapsed_ticks(),int(g.outcome),
+                            g.freeze_ticks,g.sleep_ticks,g.lava_ticks,g.ice_ticks};
     for (const auto& marker:g.checkpoints.markers) saved.push_back(marker.clip!=0);
     for (const auto& item:g.loot.items) if (!item.loose) saved.push_back(item.collected);
     for (const auto& enemy:g.enemies.list) saved.push_back(!enemy.active || enemy.state==16);
@@ -290,16 +293,19 @@ std::vector<int> save_progress(const Game& start, const Game& game) {
 
 void restore_progress(Game& start, Game& game, const std::vector<int>& saved) {
     const auto count=start.checkpoints.markers.size();
-    if (saved.empty() || saved[0]<1 || saved[0]>3) throw std::runtime_error("unsupported level save version");
-    std::size_t expected=9+count+start.loot.items.size()+start.enemies.list.size();
+    if (saved.empty() || saved[0]<1 || saved[0]>save_version) throw std::runtime_error("unsupported level save version");
+    const std::size_t flags=saved[0]>=4 ? 13 : 9;
+    std::size_t expected=flags+count+start.loot.items.size()+start.enemies.list.size();
     if (saved[0]>=2) expected+=start.goal.secrets.size();
     for (const auto& t:start.platforms.items) if (t.persistent(saved[0])) ++expected;
     if (saved.size()!=expected ||
         saved[1]<0 || saved[2]<=0 || saved[3]<saved[1] || saved[4]<=0 ||
         saved[5]<1 || saved[5]>5 || saved[6]<0 || std::size_t(saved[6])>count || saved[7]<0 ||
         (saved[8]!=Game::playing && saved[8]!=Game::complete) ||
-        (saved[6] && saved[8+saved[6]]!=1) ||
-        !std::all_of(saved.begin()+9,saved.end(),[](int flag) { return flag==0 || flag==1; }))
+        (saved[6] && saved[flags+saved[6]-1]!=1) ||
+        (saved[0]>=4 && (saved[9]<0 || saved[9]>enemy_effect_time || saved[10]<0 || saved[10]>enemy_effect_time ||
+                          saved[11]<0 || saved[11]>boots_time || saved[12]<0 || saved[12]>boots_time)) ||
+        !std::all_of(saved.begin()+flags,saved.end(),[](int flag) { return flag==0 || flag==1; }))
         throw std::runtime_error("invalid or incompatible level save");
     start.loot.score=unsigned(saved[1]);
     start.lives=saved[2];
@@ -309,7 +315,13 @@ void restore_progress(Game& start, Game& game, const std::vector<int>& saved) {
     game.health=saved[5];
     game.checkpoints.current=unsigned(saved[6]);
     game.ticks=unsigned(saved[7]);
-    auto flag=saved.begin()+9;
+    if (saved[0]>=4) {
+        game.freeze_ticks=saved[9];
+        game.sleep_ticks=saved[10];
+        game.lava_ticks=saved[11];
+        game.ice_ticks=saved[12];
+    }
+    auto flag=saved.begin()+flags;
     for (auto& marker:game.checkpoints.markers) if (*flag++) marker.clip=2;
     for (auto& item:game.loot.items) {
         if (!*flag++) continue;

@@ -241,7 +241,9 @@ public final class TerrainActivity extends Activity {
                                 p -> status.setText(p.outcome==NativeLevel.COMPLETE ? "Level "+stage+" complete! Tap to continue." :
                                         p.outcome==NativeLevel.GAME_OVER ? "Game over. Tap the game to try again." :
                                         p.outcome==NativeLevel.FAILED ? "Challenge failed. Tap to retry." :
-                                        "Level "+stage+"  |  Coins: "+p.coins+"/"+p.totalCoins+
+                                        "Level "+stage+(p.required>0 ? "  |  Treasure: "+p.treasure+"/"+p.required+
+                                                (p.totalSecrets>0 ? "  |  Secrets: "+p.secrets+"/"+p.totalSecrets : "") :
+                                                "  |  Coins: "+p.coins+"/"+p.totalCoins)+
                                         (p.swimming() ? "  |  Oxygen: "+p.airPermille/10+"%" :
                                          p.checkpoint==0 ? "" : "  |  Checkpoint "+p.checkpoint)),
                                 p -> complete(stage,next,p),this::pauseMenu);

@@ -160,6 +160,7 @@ final class PlaySurface extends View {
                     invalidate();
                     boolean changed=progress==null || progress.score!=nextProgress.score || progress.coins!=nextProgress.coins ||
                             progress.starMask!=nextProgress.starMask || progress.checkpoint!=nextProgress.checkpoint ||
+                            progress.treasure!=nextProgress.treasure || progress.secrets!=nextProgress.secrets ||
                             progress.lives!=nextProgress.lives || progress.health!=nextProgress.health ||
                             progress.outcome!=nextProgress.outcome || progress.airPermille/100!=nextProgress.airPermille/100 ||
                             progress.swimming()!=nextProgress.swimming();

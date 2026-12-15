@@ -159,11 +159,17 @@ void devices() {
     for (int i=0;i<100 && g.loot.items.empty();++i) step_game(g,{});
     check(!g.loot.items.empty() && g.platforms.items[0].broken() && g.hero.velocity.y<0,
           "a downward impact must break the box, scatter prizes and rebound");
+    g.ice_ticks=79;
     auto saved=save_progress(start,g);
     restore_progress(start,g,saved);
+    check(g.ice_ticks==79,"continuing must preserve unexpired boots without replenishing them");
     for (int i=0;i<100;++i) step_game(g,{1});
-    check(g.hero.position.x>0 && g.loot.items.empty() && g.loot.treasure==0,
+    check(!g.ice_ticks && g.hero.position.x>0 && g.loot.items.empty() && g.loot.treasure==0,
           "a saved broken box must not block the path, drop again or count toward map treasure");
+    saved[0]=3;
+    saved.erase(saved.begin()+9,saved.begin()+13);
+    restore_progress(start,g,saved);
+    check(g.platforms.items[0].broken() && !g.ice_ticks,"legacy box flags must survive the timer upgrade");
     saved[0]=2;
     saved.pop_back();
     restore_progress(start,g,saved);

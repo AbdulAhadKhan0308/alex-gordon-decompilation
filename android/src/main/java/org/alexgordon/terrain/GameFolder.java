@@ -240,6 +240,12 @@ final class GameFolder {
         NativeLevel.Progress progress=level.progress();
         if (progress.limit>0) art.time=hudSprite("images/gamemenu/time.jpg");
         if (progress.required>0) art.treasure=hudSprite("images/gamemenu/treasures.jpg");
+        int[] icons=level.bonusIcons();
+        if (icons.length!=0) {
+            art.bonusIcons=Bitmap.createBitmap(icons,32,icons.length/32,Bitmap.Config.ARGB_8888);
+            art.bonusBoard=hudSprite("images/gamemenu/bonus_board.jpg");
+            art.bonusFont=new BitmapFont(read("images/font/stage_name.txt",false),hudSprite("images/font/stage_name.gif"));
+        }
         art.font=new BitmapFont(read("images/font/posterbodonibt.txt",false),hudSprite("images/font/posterbodonibt.gif"));
         art.banner=new BitmapFont(read("images/font/stage.txt",false),hudSprite("images/font/stage.gif"));
         return new PlayHud(art,stage);

@@ -116,6 +116,29 @@ final class PairReference {
                     require(start.score==(main ? carry.score : 0) && start.lives==(main ? carry.lives : 3) &&
                             start.outcome==NativeLevel.PLAYING && start.checkpoint==0,"Wrong inventory at "+id);
                     PlayHud hud=folder.loadHud(id,level);
+                    if (id.equals("1-9")) {
+                        run(level,0,8999,false);
+                        require(level.progress().outcome==NativeLevel.PLAYING,"Treasure timer expired early");
+                        run(level,0,1,false);
+                        require(level.progress().outcome==NativeLevel.FAILED,"Missing timed failure");
+                        save.write(id,level);
+                        save.restore(id,level);
+                        require(level.progress().seconds==0 && level.progress().outcome==NativeLevel.PLAYING,
+                                "Reloading a failed challenge must allow a fresh attempt");
+                    }
+                    if (id.equals("3-6")) {
+                        run(level,1,216,false);
+                        NativeLevel.Progress active=level.progress();
+                        require(active.bonusSeconds(1)==10 && (hudPixels(hud,active)[74*800+56]>>>24)>0,
+                                "Missing sleep bonus plate or countdown");
+                        save.write(id,level);
+                        level.restart();
+                        save.restore(id,level);
+                        require(level.progress().bonusSeconds(1)==10,"Lost sleep bonus on resume");
+                        run(level,0,1000,false);
+                        require(level.progress().bonusSeconds(1)==0,"Sleep timer did not expire");
+                        level.restart();
+                    }
                     for (int i=1;i<run.length;i++) {
                         String token=run[i];
                         Matcher m=input.matcher(token);

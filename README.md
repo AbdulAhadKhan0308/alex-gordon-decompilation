@@ -93,6 +93,7 @@ The app needs Android 8.0+ and an `arm64-v8a` phone or `x86_64` emulator.
      Include `oxigen_empty.jpg`, `_oxigen_empty.gif`, `oxigen_full.jpg` and
      `_oxygen_full.gif` (the spellings differ), `tutwindow.gif` and its mask.
      Timed stages use `time.jpg` and collection stages use `treasures.jpg`, with their masks.
+     For temporary bonuses also include `bonus_board.jpg` with its mask and the `stage_name` font.
      Under `shop`: `menu_botton.jpg` and `_menu_botton.gif`. Under `images\font`:
      `PosterBodoniBT` and `stage`, each as `.txt`, `.gif` and `_<name>.gif`.
    - Copy `Resources.xml` and these folders whole: `objects\checkpoint`, `objects\turtle`,
@@ -125,6 +126,7 @@ The app needs Android 8.0+ and an `arm64-v8a` phone or `x86_64` emulator.
    Money and lives carry into the next stage. **Levels** opens the local map
    picker, including the bonus stages. In a collection challenge, collect the
    target number of treasures and visit all secret areas before time runs out.
+   The timer reads `MM:SS`; active boosts have individual countdowns.
    Tap **MENU** to pause, resume, replay or return to the viewer.
    After **GAME OVER!** or **TRY AGAIN!**, tap to retry. **Respawn** returns Alex to the last
    Lucky without costing a life. Money, coins, and level stars are kept across respawns. **Viewer**
@@ -413,9 +415,10 @@ contact commit `0x414540`
   and its own idle random sequence. **Respawn** is a port shortcut that costs no
   life. [PlaySave](android/src/main/java/org/alexgordon/terrain/PlaySave.java)
   saves the stage, awake markers, inventory, placed pickups, defeated enemies,
-  discovered secrets, broken tiles and boxes, elapsed time and completion status.
+  discovered secrets, broken tiles and boxes, remaining power-up time,
+  elapsed time and completion status.
   Barrels return to their starting positions on respawn.
-  Loose drops, temporary bonuses and active animations are not saved.
+  Loose drops and active animations are not saved.
 - [Scenery](terrain-core/scenery.cpp): Play draws every sprite layer of the map
   in its original order, not just the two terrain layers: sky and underwater
   backdrop, distant treeline and sea, clouds, dunes, palms, signs, bushes and

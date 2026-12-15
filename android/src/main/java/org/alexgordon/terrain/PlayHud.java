@@ -3,6 +3,7 @@ package org.alexgordon.terrain;
 import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.graphics.Paint;
+import android.graphics.Rect;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
@@ -15,9 +16,9 @@ import java.util.Locale;
 final class PlayHud {
     static final class Art {
         Bitmap money, stars, menu, livesStrip, levelPlate, heart, oxygenBack, oxygenFill;
-        Bitmap time, treasure, hintPlate;
+        Bitmap time, treasure, hintPlate, bonusBoard, bonusIcons;
         String[] hints;
-        BitmapFont font, banner;
+        BitmapFont font, banner, bonusFont;
     }
     // Resources.xml level_up / game_over (FONT_STAGE); the continue line uses FONT_GENERAL. The original
     // says "click your left mouse button to continue"; the port asks for a tap instead.
@@ -27,8 +28,9 @@ final class PlayHud {
     private final Art art;
     private final String level;
     private final Paint paint=new Paint(Paint.FILTER_BITMAP_FLAG);
-    private int lastMoney=-1;
-    private String money;
+    private int lastMoney=-1, lastTime=-1, lastTreasure=-1;
+    private String money, time, treasure;
+    private final Rect icon=new Rect(), slot=new Rect();
     private final List<List<String>> lines=new ArrayList<>();
 
     PlayHud(Art art, String level) {
@@ -62,7 +64,12 @@ final class PlayHud {
         text(canvas,money,45,24);
         if (p.limit>0) {
             canvas.drawBitmap(art.time,170,0,paint);
-            text(canvas,Math.max(0,p.limit-p.seconds)+" s",280,50);
+            int remaining=Math.max(0,p.limit-p.seconds);
+            if (remaining!=lastTime) {
+                lastTime=remaining;
+                time=String.format(Locale.ROOT,"%02d:%02d",remaining/60,remaining%60);
+            }
+            text(canvas,time,280,50);
         } else {
             canvas.drawBitmap(art.stars,360,0,paint);               // [star]
             String stars=Integer.toString(p.starCount());
@@ -70,7 +77,24 @@ final class PlayHud {
         }
         if (p.required>0) {
             canvas.drawBitmap(art.treasure,430,0,paint);
-            text(canvas,p.treasure+" / "+p.required,550,50);
+            if (p.treasure!=lastTreasure) {
+                lastTreasure=p.treasure;
+                treasure=String.format(Locale.ROOT,"%02d/%02d",p.treasure,p.required);
+            }
+            text(canvas,treasure,550,50);
+        }
+        if (art.bonusIcons!=null && p.outcome==NativeLevel.PLAYING) {
+            int y=50;
+            for (int i=0;i<art.bonusIcons.getHeight()/32;i++) {
+                int seconds=p.bonusSeconds(i);
+                if (seconds==0) continue;
+                canvas.drawBitmap(art.bonusBoard,10,y,paint);
+                icon.set(0,i*32,32,(i+1)*32);
+                slot.set(22,y+8,54,y+40);
+                canvas.drawBitmap(art.bonusIcons,icon,slot,paint);
+                art.bonusFont.draw(canvas,paint,Integer.toString(seconds),82,y+30);
+                y+=50;
+            }
         }
         canvas.drawBitmap(art.menu,686,0,paint);                    // mnGame sprMenu / btnMenu
         // SexyApp ButtonWidget centres the label in its 98 x 35 box at (706,9).

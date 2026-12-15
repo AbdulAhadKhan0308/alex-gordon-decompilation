@@ -20,6 +20,7 @@ final class NativeLevel implements AutoCloseable {
     String[] spriteKeys() throws IOException { return keys(handle); }
     void omitDecoration(String key) throws IOException { omitDecoration(handle,key); }
     String[] hints() throws IOException { return hints(handle); }
+    int[] bonusIcons() throws IOException { return bonusIcons(handle); }
     void texture(String key, int w, int h, int[] rgb, byte[] mask) throws IOException {
         put(handle, key, w, h, rgb, mask);
     }
@@ -41,7 +42,9 @@ final class NativeLevel implements AutoCloseable {
         final int coins, totalCoins, starMask, starSlots, score, checkpoint, lives, health, outcome, outcomeTicks;
         final int airPermille, grip, seconds;
         final int limit, required, treasure, secrets, totalSecrets, hint;
+        private final int[] values;
         Progress(int[] values) {
+            this.values=values;
             coins=values[0]; totalCoins=values[1]; starMask=values[2]; starSlots=values[3];
             score=values[4]; checkpoint=values[5]; lives=values[6]; health=values[7];
             outcome=values[8]; outcomeTicks=values[9];
@@ -51,6 +54,7 @@ final class NativeLevel implements AutoCloseable {
         }
         int starCount() { return Integer.bitCount(starMask); }
         boolean swimming() { return airPermille>=0; }
+        int bonusSeconds(int index) { return values[19+index]; }
     }
     Progress progress() throws IOException { return new Progress(progress(handle)); }
     /** Top-left world coordinate of a w x h view from the original follow camera. */
@@ -73,6 +77,7 @@ final class NativeLevel implements AutoCloseable {
     private static native String[] keys(long handle) throws IOException;
     private static native void omitDecoration(long handle,String key) throws IOException;
     private static native String[] hints(long handle) throws IOException;
+    private static native int[] bonusIcons(long handle) throws IOException;
     private static native void put(long handle, String key, int w, int h, int[] rgb, byte[] mask) throws IOException;
     private static native void putTga(long handle, String key, byte[] tga, byte[] mask) throws IOException;
     private static native int[] world(long handle) throws IOException;

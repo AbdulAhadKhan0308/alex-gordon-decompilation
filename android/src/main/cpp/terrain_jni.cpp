@@ -183,6 +183,27 @@ Java_org_alexgordon_terrain_NativeLevel_hints(JNIEnv* env, jclass, jlong handle)
     });
 }
 
+extern "C" JNIEXPORT jintArray JNICALL
+Java_org_alexgordon_terrain_NativeLevel_bonusIcons(JNIEnv* env, jclass, jlong handle) {
+    return jni<jintArray>(env,nullptr,[&] {
+        const auto& s=scene(handle);
+        constexpr int side=32, count=ag::Collectible::ice_boots-ag::Collectible::freeze+1;
+        std::vector<jint> icons;
+        for (const auto& item:play(handle).loot.items) {
+            if (item.kind<ag::Collectible::freeze || item.kind>ag::Collectible::ice_boots) continue;
+            const auto& sheet=s.textures.at(item.sprite);
+            if (sheet.h%item.frames) throw std::runtime_error("invalid bonus strip: "+item.sprite);
+            if (icons.empty()) icons.resize(side*side*count);
+            int offset=(item.kind-ag::Collectible::freeze)*side*side;
+            for (int y=0;y<side;++y) for (int x=0;x<side;++x) {
+                auto pixel=sheet.pixels[std::size_t(y*(sheet.h/item.frames)/side)*sheet.w+x*sheet.w/side];
+                icons[offset+y*side+x]=jint(argb(pixel));
+            }
+        }
+        return icons.empty() ? env->NewIntArray(0) : integers(env,icons.data(),jsize(icons.size()));
+    });
+}
+
 // A shipped map references absent cactus art. Only static foreground decor may be omitted;
 // actors, terrain and any other uses of the same key must still be present.
 extern "C" JNIEXPORT void JNICALL
@@ -341,7 +362,8 @@ Java_org_alexgordon_terrain_NativeLevel_progress(JNIEnv* env, jclass, jlong hand
                        g.hero.swimming ? 1000*g.hero.air/ag::PlatformPlayer::full_air : -1,
                        jint(g.hero.grip),jint(g.elapsed_ticks()/100),jint(g.goal.seconds),
                        jint(g.goal.required),jint(g.loot.treasure),jint(g.goal.found),jint(g.goal.secrets.size()),
-                       jint(g.hint)};
+                       jint(g.hint),(g.freeze_ticks+99)/100,(g.sleep_ticks+99)/100,
+                       (g.lava_ticks+99)/100,(g.ice_ticks+99)/100};
         return integers(env,values,jsize(std::size(values)));
     });
 }
