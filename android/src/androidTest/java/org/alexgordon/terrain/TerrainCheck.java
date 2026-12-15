@@ -17,7 +17,12 @@ import java.util.concurrent.TimeUnit;
 
 /** Runs on an Android device after the user has chosen the original data folder once. */
 public final class TerrainCheck extends Instrumentation {
-    @Override public void onCreate(Bundle args) { super.onCreate(args); start(); }
+    private boolean allCourses;
+    @Override public void onCreate(Bundle args) {
+        super.onCreate(args);
+        allCourses=args!=null && "all".equals(args.getString("courses"));
+        start();
+    }
 
     private <T> T ui(Callable<T> body) throws Exception {
         FutureTask<T> task = new FutureTask<>(body);
@@ -58,7 +63,11 @@ public final class TerrainCheck extends Instrumentation {
                 PairReference.checkAlpha(pixels);
             }
             GameFolder playFolder=new GameFolder(ctx.getContentResolver(),Uri.parse(tree));
-            PairReference.checkStages(playFolder,new PlaySave(ctx.getSharedPreferences("replay-test",Context.MODE_PRIVATE),Uri.parse(tree)));
+            PlaySave save=new PlaySave(ctx.getSharedPreferences("replay-test",Context.MODE_PRIVATE),Uri.parse(tree));
+            NativeLevel.Progress cleared=PairReference.checkStages(playFolder,save);
+            String coverage=allCourses ?
+                    PairReference.checkRemaining(playFolder,save,cleared,getContext().getAssets().open("courses.txt")) :
+                    "campaign replays through "+(playFolder.stages().contains("1-3") ? "1-3" : "1-2");
             Activity activity = startActivitySync(new Intent(ctx,TerrainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
             launched = activity;
             long deadline = SystemClock.elapsedRealtime()+30000;
@@ -81,8 +90,7 @@ public final class TerrainCheck extends Instrumentation {
                 return null;
             });
             code = Activity.RESULT_OK;
-            result.putString("result","PASS: viewer, HUD, saves, swim, ropes, damage and campaign replays through "+
-                    (playFolder.stages().contains("1-3") ? "1-3" : "1-2"));
+            result.putString("result","PASS: viewer, HUD, saves, swim, ropes, damage; "+coverage);
         } catch (Exception | AssertionError e) {
             result.putString("result","FAIL: "+android.util.Log.getStackTraceString(e));
         } finally {

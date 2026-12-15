@@ -28,6 +28,7 @@ dependencies { testImplementation files(testJars.map { fileTree(it.destinationDi
 sourceSets {
     main.java.srcDirs = ['../../android/src/main/java']
     test.java.srcDir '../../android/src/androidTest/java'
+    test.resources.srcDir '../../android/src/androidTest/assets'
 }
 tasks.withType(JavaCompile).configureEach { options.release = 17 }
 test {

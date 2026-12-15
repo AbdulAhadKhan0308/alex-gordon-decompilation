@@ -2,10 +2,18 @@ package org.alexgordon.terrain;
 
 import android.graphics.Bitmap;
 import android.graphics.Canvas;
+import java.io.BufferedReader;
+import java.io.InputStream;
+import java.io.InputStreamReader;
+import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.util.Arrays;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Set;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 final class PairReference {
     static final String ALPHA = "74ec8823477750c999bb2aa750b59861c74557366c5efce819515ed8e9215e7c";
@@ -52,7 +60,7 @@ final class PairReference {
         return pair;
     }
 
-    static void checkStages(GameFolder folder,PlaySave save) throws Exception {
+    static NativeLevel.Progress checkStages(GameFolder folder,PlaySave save) throws Exception {
         List<String> stages=folder.stages();
         String second=folder.next("1-1",stages);
         require("1-2".equals(second),"Supply both map1-1 and map1-2 MAP/WRF pairs to test progression");
@@ -78,8 +86,76 @@ final class PairReference {
         String third=folder.next(second,stages);
         if (third!=null) {
             require("1-3".equals(third),"Unexpected campaign order after 1-2");
-            try (NativeLevel level=folder.load(third,true,cleared)) { thirdCourse(level); }
+            try (NativeLevel level=folder.load(third,true,cleared)) {
+                thirdCourse(level);
+                cleared=level.progress();
+            }
         }
+        return cleared;
+    }
+
+    // Each token is a tick count and optional direction, jump edge and held boost, e.g. 35RJ or 160RDB.
+    static String checkRemaining(GameFolder folder,PlaySave save,NativeLevel.Progress carry,InputStream controls)
+            throws Exception {
+        Pattern input=Pattern.compile("([1-9][0-9]{0,3})[LR]?[UD]?J?B?");
+        int campaign=3, challenges=0;
+        try (BufferedReader reader=new BufferedReader(new InputStreamReader(controls,StandardCharsets.US_ASCII))) {
+            List<String> stages=folder.stages();
+            require(stages.size()==50 && stages.contains("1-3"),"Full replay requires all 50 MAP/WRF pairs");
+            Set<String> pending=new HashSet<>(stages);
+            pending.removeAll(Arrays.asList("1-1","1-2","1-3"));
+            String next=folder.next("1-3",stages);
+            for (String line; (line=reader.readLine())!=null;) {
+                String[] run=line.split(" ");
+                String id=run[0];
+                require(pending.remove(id),"Unexpected or duplicate replay: "+id);
+                boolean main=next!=null;
+                require(!main || id.equals(next),"Expected next stage "+next+", got "+id);
+                try (NativeLevel level=folder.load(id,true,main ? carry : null)) {
+                    NativeLevel.Progress start=level.progress();
+                    require(start.score==(main ? carry.score : 0) && start.lives==(main ? carry.lives : 3) &&
+                            start.outcome==NativeLevel.PLAYING && start.checkpoint==0,"Wrong inventory at "+id);
+                    PlayHud hud=folder.loadHud(id,level);
+                    for (int i=1;i<run.length;i++) {
+                        String token=run[i];
+                        Matcher m=input.matcher(token);
+                        require(m.matches(),"Invalid controls at "+id+": "+token);
+                        move(level,Integer.parseInt(m.group(1)),token.contains("R") ? 1 : token.contains("L") ? -1 : 0,
+                                token.contains("D") ? 1 : token.contains("U") ? -1 : 0,token.contains("J"),token.contains("B"));
+                    }
+                    NativeLevel.Progress done=level.progress();
+                    require(done.outcome==NativeLevel.COMPLETE,id+" did not clear: "+Arrays.toString(level.playerAnchor())+
+                            ", outcome "+done.outcome+", "+done.treasure+"/"+done.required+", "+done.seconds+" s");
+                    if (done.required>0) {
+                        ++challenges;
+                        require(done.limit>0 && done.seconds<=done.limit && done.treasure>=done.required &&
+                                done.secrets==done.totalSecrets,"Incomplete collection objective at "+id);
+                    }
+                    renderPlay(level);
+                    save.write(id,level);
+                    level.restart();
+                    save.restore(id,level);
+                    NativeLevel.Progress restored=level.progress();
+                    require(restored.outcome==NativeLevel.COMPLETE && restored.score==done.score &&
+                            restored.lives==done.lives && restored.seconds==done.seconds &&
+                            restored.treasure==done.treasure && restored.secrets==done.secrets,
+                            "Completion did not survive reload at "+id);
+                    hudPixels(hud,restored);
+                    if (main) {
+                        carry=restored;
+                        ++campaign;
+                        next=folder.next(id,stages);
+                        if (next==null) require(id.equals("5-10"),"Campaign ended at "+id);
+                    } else require(folder.next(id,stages)==null,"Bonus linked into campaign: "+id);
+                } catch (java.io.IOException e) {
+                    throw new java.io.IOException("Playing "+id+": "+e.getMessage(),e);
+                }
+            }
+            require(pending.isEmpty(),"Missing replays: "+pending);
+        }
+        require(campaign==35 && challenges==10,"Unexpected campaign or challenge count: "+campaign+", "+challenges);
+        return "50 clears: "+campaign+" campaign, 15 bonus ("+challenges+" collection); final campaign score "+
+                carry.score+", lives "+carry.lives;
     }
 
     // These runs use the same input batches as the live surface, from a fresh spawn to the actual banner.

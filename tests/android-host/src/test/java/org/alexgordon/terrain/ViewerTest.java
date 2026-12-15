@@ -151,7 +151,12 @@ public class ViewerTest {
             v.stop();
         }
         GameFolder playFolder=new GameFolder(ctx.getContentResolver(),tree);
-        PairReference.checkStages(playFolder,new PlaySave(ctx.getSharedPreferences("replay-test",Context.MODE_PRIVATE),tree));
+        PlaySave save=new PlaySave(ctx.getSharedPreferences("replay-test",Context.MODE_PRIVATE),tree);
+        NativeLevel.Progress cleared=PairReference.checkStages(playFolder,save);
+        if (playFolder.stages().size()==50) {
+            System.out.println(PairReference.checkRemaining(playFolder,save,cleared,
+                    ViewerTest.class.getResourceAsStream("/courses.txt")));
+        }
         Uri wrong = DocumentsContract.buildTreeDocumentUri(AUTH,"id:design1");
         IOException missing = assertThrows(IOException.class,() -> new GameFolder(ctx.getContentResolver(),wrong).load());
         assertTrue(missing.getMessage().contains("maps/map1-1.map"));

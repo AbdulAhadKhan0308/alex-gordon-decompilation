@@ -5,8 +5,8 @@ swim, climb ropes, ride lifts, collect items, wake Lucky to set a checkpoint,
 and finish at the exit door or complete a timed treasure challenge. It uses the original files
 you select, not bundled artwork. The Windows inspector and Android use the
 same C++ core. The Java reference reader is for verification only.
-There are input-only completion checks for 1-1, 1-2 and 1-3. The Android host
-test also loads and draws each installed stage. Neither proves exact gameplay parity.
+Input-only replays cover all 35 campaign levels and 15 bonus courses in the
+tested data set. Reaching a clear is not a test of every mechanic or a 100% pickup run.
 
 This repository tracks source, tests, and the Gradle wrapper. Build products
 and rendered images stay local; supply the original game data separately.
@@ -181,11 +181,30 @@ springboards and double jumps to its exit too. No debug positioning or forced vi
 JVM/Android framework simulation is a separate check; it does not prove the
 APK ran on a phone.
 
+For the **full run**, supply the whole local data tree, including `maps\map.map`,
+and use the same installed test APK with:
+
+```powershell
+adb shell am instrument -w -e courses all org.alexgordon.terrain.test/org.alexgordon.terrain.TerrainCheck
+```
+
+After the first three stage checks, [the remaining routes](android/src/androidTest/assets/courses.txt)
+follow **Next** through 5-10 with money and lives carried over. They check
+completion again after saving, restarting and restoring, then play the 15
+bonus courses individually. These runs use test-only preferences, not the
+player's save. Each line is a level ID followed by 10 ms tick counts with
+optional `L/R`, `U/D`, `J` (jump on the first tick) and `B` (hold boost).
+For example `160RDB` swims down-right with boost for 1.6 seconds. There are no
+position commands. Expect `result=PASS`, `50 clears: 35 campaign, 15 bonus
+(10 collection)` and `INSTRUMENTATION_CODE: -1`. This exercises the actual
+simulation in accelerated input batches, not every display frame or touch gesture.
+
 **Host verification without the Google SDK:** the [Android framework test](tests/android-host/)
 uses Robolectric API 35, native graphics, a local test document provider, the
 production Java classes and the production JNI source built for the desktop.
 It exercises folder lookup, JPEG decoding, the reference crop, Android bitmap
-drawing, dragging and recentering. Set `JAVA_HOME`, use a JDK supported by
+drawing, dragging and recentering. It draws each installed stage and runs
+the same full replay when all 50 are installed. Set `JAVA_HOME`, use a JDK supported by
 Gradle 9.1, and run from the root (CMake, Ninja and a C++ compiler on `PATH`):
 
 ```powershell
