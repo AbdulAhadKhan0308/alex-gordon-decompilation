@@ -194,7 +194,10 @@ std::vector<std::string> game_sprite_keys(const Game& g) {
     for (const auto* groups : {&g.scenery.back,&g.scenery.front})
         for (const auto& grp : *groups) for (const auto& seg : grp.segments) {
             for (const auto& t : seg.tiles) keys.push_back(t.sprite);
-            for (const auto& q : seg.animated) keys.push_back(q.tile.sprite);
+            for (const auto& q : seg.animated) {
+                keys.push_back(q.tile.sprite);
+                if (q.type==205) keys.push_back(q.stream.texture);
+            }
         }
     std::sort(keys.begin(),keys.end());
     keys.erase(std::unique(keys.begin(),keys.end()),keys.end());

@@ -23,6 +23,11 @@ struct Wave {
 };
 // cWaterCaustic (1127, 0x435a20): a circling texture window, blended as 2 x src x dst.
 struct Caustic { int period{}, radius{}; float scale_u{}, scale_v{}; };
+struct Stream {
+    std::string texture;
+    float scale_u{}, scale_v{};
+    int period{}, strength{};
+};
 
 struct SceneryQuad {
     Tile tile;
@@ -32,7 +37,10 @@ struct SceneryQuad {
     float drift_x{}, drift_y{};                                // 213: units per 10 ms tick (MAP 124/125 / 100)
     Wave wave;
     Caustic caustic;
-    bool animated() const { return type!=200; }
+    Stream stream;
+    int glow_period{}, glow_min{};
+    // Additive light needs the actual backdrop, not a transparent static-layer cache.
+    bool animated() const { return type!=200 || tile.light; }
 };
 
 struct SceneryLayer {

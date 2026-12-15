@@ -28,7 +28,7 @@ struct Tile {
     unsigned instance{};
     std::string sprite, layer;
     float x{}, y{}, ox{}, oy{}, width{}, height{}, angle{};
-    bool flip_x{}, flip_y{}, repeat{};
+    bool flip_x{}, flip_y{}, repeat{}, light{};
     std::array<Pixel, 4> diffuse{}, additive{};
 };
 std::vector<Tile> read_terrain(const Bytes& bytes, const Map& map);

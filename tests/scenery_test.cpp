@@ -26,6 +26,33 @@ Tile quad(float x, float y, float w, float h, float angle=0) {
 }
 SceneryQuad still(float x, float y, float w, float h) { SceneryQuad q; q.tile=quad(x,y,w,h); return q; }
 
+void lights_and_streams() {
+    Image art(2,1), backdrop(2,1);
+    art.pixels={{0,0,0,255},{200,120,10,128}};
+    backdrop.pixels.assign(2,{180,60,50,255});
+    auto light=still(0,0,2,1);
+    light.tile.light=true;
+    auto stage=split_scenery({{"back",1,1,false,{light}},{"player",1,1,false,{}}},"player");
+    draw_scenery(backdrop,{0,0,2,1},stage.back,[&](const std::string&) -> const Image& { return art; });
+    check(backdrop.pixels[0].r==180 && backdrop.pixels[1].r==255 && backdrop.pixels[1].g==120,
+          "a light must add masked color without painting its black background");
+
+    Image mask(1,2),flow(1,2);
+    mask.pixels={{50,50,50,255},{50,50,50,0}};
+    flow.pixels={{10,0,0,255},{90,0,0,255}};
+    auto waterfall=still(0,0,1,2);
+    waterfall.type=205;
+    waterfall.stream={"pattern",1,1,20,255};
+    stage=split_scenery({{"player",1,1,false,{}},{"stream",1,1,false,{waterfall}}},"player");
+    auto load=[&](const std::string& name) -> const Image& { return name=="pattern" ? flow : mask; };
+    Image before(1,2),after(1,2);
+    draw_scenery(before,{0,0,1,2},stage.front,load);
+    step_scenery(stage,{});
+    draw_scenery(after,{0,0,1,2},stage.front,load);
+    check(before.pixels[0].r==10 && after.pixels[0].r==90 && !after.pixels[1].a && mask.pixels[0].r==50,
+          "a waterfall must scroll without moving the mask or modifying shared textures");
+}
+
 void synthetic() {
     Rect camera{100,200,800,600};
     check(same(layer_view(1,1,camera),camera), "factor 1 must follow the world camera");
@@ -246,6 +273,7 @@ void installed(const std::filesystem::path& data) {
 int main(int argc, char** argv) {
     try {
         synthetic();
+        lights_and_streams();
         if (argc==2) installed(argv[1]);
         else if (argc!=1) throw std::runtime_error("usage: scenery_test [GAME_DATA_DIRECTORY]");
         std::cout<<"Scenery parallax, rotation, sway, drift, caustic, grouping and caching checks passed\n";

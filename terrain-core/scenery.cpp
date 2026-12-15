@@ -240,6 +240,34 @@ void draw_caustic(Image& out, const SceneryQuad& q, const Image& img, double x0,
     }
 }
 
+void draw_stream(Image& out, Rect view, const SceneryQuad& q, const LoadSprite& load) {
+    const auto& t=q.tile;
+    const auto& s=q.stream;
+    float left=t.x+t.ox,top=t.y+t.oy;
+    if (left>=view.x+view.w || top>=view.y+view.h || left+t.width<=view.x || top+t.height<=view.y) return;
+    const auto& pattern=load(s.texture);
+    thread_local Image sheet(1,1);
+    thread_local std::vector<int> columns;
+    sheet=load(t.sprite);
+    columns.resize(sheet.w);
+    for (int x=0;x<sheet.w;++x) columns[x]=int(std::fmod(x*double(s.scale_u),pattern.w));
+    // Drift the second texture down inside the stationary waterfall's mask.
+    double offset=double(q.time%s.period)*pattern.h/s.period;
+    auto mix=[&](int a,int b) { return std::uint8_t((a*(255-s.strength)+b*s.strength)/255); };
+    for (int y=0;y<sheet.h;++y) {
+        double v=y*double(s.scale_v)-offset;
+        int row=int(std::floor(std::fmod(v,pattern.h)));
+        if (row<0) row+=pattern.h;
+        for (int x=0;x<sheet.w;++x) {
+            auto& texel=sheet.pixels[std::size_t(y)*sheet.w+x];
+            if (!texel.a) continue;
+            auto other=pattern.pixels[std::size_t(row)*pattern.w+columns[x]];
+            texel={mix(texel.r,other.r),mix(texel.g,other.g),mix(texel.b,other.b),texel.a};
+        }
+    }
+    draw_tiles(out,view,{t},[&](const std::string&) -> const Image& { return sheet; });
+}
+
 void draw_animated(Image& out, Rect camera, const SceneryGroup& g, const SceneryQuad& q, const LoadSprite& load,
                    const SceneryActor& actor) {
     Rect v=layer_view(g.scroll_x,g.scroll_y,camera);
@@ -257,7 +285,18 @@ void draw_animated(Image& out, Rect camera, const SceneryGroup& g, const Scenery
             draw_shaped(out,v,t,load(t.sprite),sway_offset(q),q.sway.edge);
             break;
         }
-        case 213: draw_tiles(out,v,{t},load); break;
+        case 200: case 213: draw_tiles(out,v,{t},load); break;
+        case 205: draw_stream(out,v,q,load); break;
+        case 210: {
+            float reach=t.width+t.height+std::abs(t.ox)+std::abs(t.oy);
+            if (t.x+reach<v.x || t.x-reach>v.x+v.w || t.y+reach<v.y || t.y-reach>v.y+v.h) return;
+            Tile glow=t;
+            double phase=2*pi*(q.time%q.glow_period)/q.glow_period;
+            double alpha=(q.glow_min+(255-q.glow_min)*(.5+.5*std::cos(phase)))/255;
+            for (auto& pixel:glow.diffuse) pixel.a=std::uint8_t(std::lround(pixel.a*alpha));
+            draw_tiles(out,v,{glow},load);
+            break;
+        }
         case 201: {
             // 0x434ec0: the sea plane spans from y at the layer factor to y at the near factor (MAP 72).
             Rect near=layer_view(g.scroll_x,q.wave.near_factor,camera);

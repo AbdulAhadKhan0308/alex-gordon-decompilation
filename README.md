@@ -448,6 +448,10 @@ contact commit `0x414540`
   and **waterline** strips (201-203) are 5 x 5 or 5 x 2 meshes whose vertices bob
   +-8 px over 4 s, and the sea's texture follows the camera; **caustics** (1127)
   circle `fx\water_caustics2.tga` and blend it as 2 x source x destination.
+  Waterfalls and lava streams (205) scroll a second texture inside the fixed
+  mask. Light quads (definition property 5) add to the scene without painting
+  opaque black rectangles. Type 210 pulses use the placed period and phase.
+  The stream blend and glow curves are estimates.
   Random phases use the game's own LCG with a fixed seed, so they will not line
   up with a particular Windows run.
 - [Enemies](terrain-core/enemies.cpp): read the local descriptor for each enemy

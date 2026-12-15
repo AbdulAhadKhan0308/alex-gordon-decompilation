@@ -17,16 +17,16 @@ using detail::Reader;
 using detail::property;
 
 struct Definition {
-    std::string key;
-    bool flip_x{}, flip_y{}, repeat{};
+    std::string key, secondary;
+    bool flip_x{}, flip_y{}, repeat{}, light{};
     std::array<unsigned,4> alpha{255,255,255,255};
 };
 
 // Sprite-backed classes drawn as quads: 200 static, 201 water, 202 reflection, 203 waterline,
-// 204 swaying decor, 213 cloud and 1127 water caustics. Doors, flags and moving presses keep
+// 204 swaying decor, 205 streams, 210 lights, 213 cloud and 1127 water caustics. Doors, flags and moving presses keep
 // their layer slots so the surrounding terrain can mask the moving parts.
 bool is_scenery_type(unsigned type) {
-    return type==200 || type==201 || type==202 || type==203 || type==204 || type==213 || type==1127 ||
+    return (type>=200 && type<=205) || type==210 || type==213 || type==1127 ||
            type==1105 || type==1106 || type==1110;
 }
 
@@ -56,6 +56,22 @@ void animate(SceneryQuad& q, const std::map<unsigned,double>& p, OriginalRand& r
             q.time=(std::int64_t(rng.next())*(s.period_x+s.period_y))>>15;   // 0x432df0
             break;
         }
+        case 205: {
+            auto& s=q.stream;
+            s.scale_u=float(get(93)); s.scale_v=float(get(94));
+            s.period=int(get(95)); s.strength=int(get(96));
+            if (s.texture.empty() || s.period<=0 || get(92)!=270 || q.tile.angle!=0 ||
+                s.scale_u<=0 || s.scale_v<=0 || s.strength<0 || s.strength>255)
+                throw std::runtime_error("invalid or unsupported waterfall settings");
+            break;
+        }
+        case 210:
+            q.glow_period=int(get(155));
+            q.glow_min=int(get(156));
+            q.time=int(get(53));
+            if (q.glow_period<=0 || q.glow_min<0 || q.glow_min>255 || q.time<0)
+                throw std::runtime_error("invalid glow settings");
+            break;
         case 213: q.drift_x=float(get(124)/100); q.drift_y=float(get(125)/100); break;  // 0x45ae20
         case 201: q.wave.near_factor=float(get(72,1)); q.wave.scroll=true; waves(5,5,false,false); break;
         case 202: waves(5,2,false,true); break;
@@ -93,6 +109,8 @@ Definition read_definition(const Bytes& bytes, Block b) {
     while (!r.done()) {
         auto p = property(r);
         if (p.id == 12) { p.expect(9); d.key = sprite_key(p.text); }
+        if (p.id == 13 && b.tag==205) { p.expect(9); d.secondary=sprite_key(p.text); }
+        if (p.id == 5) { p.expect(6); d.light=p.integer!=0; }
         if (p.id == 8 || p.id == 9 || p.id == 71) {
             p.expect(6);
             (p.id == 8 ? d.flip_x : p.id == 9 ? d.flip_y : d.repeat) = p.integer != 0;
@@ -107,6 +125,7 @@ Tile read_tile(const Bytes& bytes, Block b, const Definition& d, unsigned index)
     Reader r(bytes,b.payload,b.end);
     Tile t;
     t.instance = index; t.sprite = d.key; t.flip_x = d.flip_x; t.flip_y = d.flip_y; t.repeat = d.repeat;
+    t.light=d.light;
     r.skip(2);
     for (unsigned i=0; i<4; ++i) {
         t.diffuse[i] = {r.u8(), r.u8(), r.u8(), r.u8()};
@@ -137,7 +156,13 @@ Tile read_tile(const Bytes& bytes, Block b, const Definition& d, unsigned index)
 std::uint8_t rounded(double n) {
     return static_cast<std::uint8_t>(std::clamp(std::lround(n), 0L, 255L));
 }
-void over(Pixel& dst, Pixel src) { blend_over(dst,src); }
+void over(Pixel& dst, Pixel src, bool light=false) {
+    if (!light) { blend_over(dst,src); return; }
+    auto add=[&](int base,int glow) { return std::uint8_t(std::min(255,base+glow*src.a/255)); };
+    dst.r=add(dst.r,src.r);
+    dst.g=add(dst.g,src.g);
+    dst.b=add(dst.b,src.b);
+}
 
 // Per-corner vertex colour (0x4085db): the texel is multiplied by the diffuse colour and the additive colour
 // is added, both interpolated over the Windows quad's TL-TR-BR and BR-BL-TL triangles (not a bilinear patch).
@@ -226,7 +251,7 @@ void draw_parallelogram(Image& out, Rect view, const Tile& t, const Image& img, 
             if (t.flip_x) sx=img.w-1-sx;
             if (t.flip_y) sy=img.h-1-sy;
             Pixel s=img.pixels[std::size_t(sy)*img.w+sx];
-            if (s.a) over(row[x],shade(s,u,v));
+            if (s.a) over(row[x],shade(s,u,v),t.light);
         }
     }
 }
@@ -363,6 +388,7 @@ std::vector<SceneryLayer> read_scenery_layers(const Bytes& bytes, const Map& map
             auto& q=layer.quads.emplace_back();
             q.tile=read_tile(bytes,instance,*d,id-1);
             q.type=prototype.tag;
+            if (q.type==205) q.stream.texture=d->secondary;
             if (q.tile.layer!=layer.name) throw std::runtime_error("scenery layer name mismatch");
             if (q.type!=200) animate(q,detail::numeric_properties(bytes,instance),rng);
         }
@@ -460,7 +486,7 @@ void draw_tiles(Image& out, Rect view, const std::vector<Tile>& tiles, const Loa
             Pixel* row=out.pixels.data()+std::size_t(y)*out.w;
             for (int x=x0; x<x1; ++x) {
                 Pixel s=texels[sxs[x-x0]];
-                if (s.a) over(row[x],shade(s,us[x-x0],v));
+                if (s.a) over(row[x],shade(s,us[x-x0],v),t.light);
             }
         }
     }
