@@ -29,6 +29,7 @@ struct Climb {
     std::vector<Tile> pieces;
     bool vertical() const { return pose==Action::vertical || pose==Action::ladder || pose==Action::tunnel; }
     float height(float x) const { return start.y+(end.y-start.y)*(x-start.x)/(end.x-start.x); }
+    float sag(float grip_x) const;
 };
 std::vector<Climb> read_climbs(const Bytes& bytes, const Map& map, const std::vector<Segment>& lines);
 struct Animation {

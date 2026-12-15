@@ -15,7 +15,9 @@ import android.graphics.Color;
 import android.net.Uri;
 import android.os.Looper;
 import android.os.ParcelFileDescriptor;
+import android.os.SystemClock;
 import android.provider.DocumentsContract;
+import android.view.KeyEvent;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
@@ -87,6 +89,8 @@ public class ViewerTest {
     }
 
     private static View find(View root,String label) {
+        if (label.equals("Movement pad") && root.getContentDescription()!=null &&
+                root.getContentDescription().toString().startsWith(label)) return root;
         if (root instanceof Button && label.contentEquals(((Button)root).getText()) && root.isShown() && root.isEnabled())
             return root;
         if (root instanceof ViewGroup) {
@@ -115,7 +119,7 @@ public class ViewerTest {
                 View.MeasureSpec.makeMeasureSpec(height,View.MeasureSpec.EXACTLY));
         deck.layout(0,0,width,height);
         View game=deck.getChildAt(0);
-        for (String label:new String[]{"Left","Right","Up","Down","Boost","Jump"}) {
+        for (String label:new String[]{"Movement pad","Boost","Jump"}) {
             View key=find(deck,label);
             assertNotNull(label,key);
             assertTrue(label,key.getWidth()>=48 && key.getHeight()>=48 &&
@@ -123,7 +127,49 @@ public class ViewerTest {
             assertTrue("Key covers the game: "+label,key.getTop()>=game.getBottom() ||
                     key.getRight()<=game.getLeft() || key.getLeft()>=game.getRight());
         }
+        View pad=find(deck,"Movement pad"), jump=find(deck,"Jump"), boost=find(deck,"Boost");
+        assertTrue("Movement area must be reachable with the left thumb",pad.getWidth()>=96 && pad.getRight()<=width/2);
+        assertTrue("Jump must stay on the opposite side",jump.getLeft()>=width/2 && jump.getWidth()>=60);
+        assertTrue("Boost overlaps Jump",boost.getBottom()<=jump.getTop() || boost.getRight()<=jump.getLeft());
         if (width>height) assertEquals(4.0/3,game.getWidth()/(double)game.getHeight(),.01);
+    }
+
+    @Test public void stickHatAndKeysShareMovementWithoutSticking() {
+        PlayInput input=new PlayInput();
+        int[] jumps={0};
+        Runnable leap=() -> ++jumps[0], menu=() -> fail("Unexpected pause");
+        MotionEvent drift=TerrainCheck.stick(-.12f,.06f,0,0);
+        MotionEvent diagonal=TerrainCheck.stick(.92f,-.75f,0,0);
+        MotionEvent hat=TerrainCheck.stick(.8f,0,-1,0);
+        MotionEvent mouse=MotionEvent.obtain(0,1,MotionEvent.ACTION_MOVE,100,100,0);
+        try {
+            assertFalse(input.motion(mouse));
+            assertTrue(input.motion(drift));
+            assertEquals(0,input.x());
+            assertEquals(0,input.y());
+            input.motion(diagonal);
+            input.key(TerrainCheck.button(KeyEvent.KEYCODE_BUTTON_X,KeyEvent.ACTION_DOWN),true,leap,menu);
+            assertTrue("Must be able to boost diagonally",input.x()==1 && input.y()==-1 && input.boost());
+            input.motion(hat);
+            assertTrue("D-pad takes priority over stick drift",input.x()==-1 && input.y()==0);
+            KeyEvent press=TerrainCheck.button(KeyEvent.KEYCODE_BUTTON_A,KeyEvent.ACTION_DOWN);
+            input.key(press,false,leap,menu);
+            input.key(KeyEvent.changeTimeRepeat(press,10,1),false,leap,menu);
+            assertEquals("Holding jump must not spend the double jump",1,jumps[0]);
+            input.key(TerrainCheck.button(KeyEvent.KEYCODE_BUTTON_A,KeyEvent.ACTION_UP),false,leap,menu);
+            input.key(press,false,leap,menu);
+            assertEquals(2,jumps[0]);
+            input.onInputDeviceRemoved(press.getDeviceId());
+            assertTrue("Disconnected gamepad still active",!input.boost() && input.x()==0 && input.y()==0);
+            input.key(new KeyEvent(KeyEvent.ACTION_DOWN,KeyEvent.KEYCODE_D),false,leap,menu);
+            input.steer(1,0);
+            input.steer(0,0);
+            assertEquals("Lifting a thumb should not release D",1,input.x());
+            input.clear();
+            assertEquals(0,input.x());
+        } finally {
+            drift.recycle(); diagonal.recycle(); hat.recycle(); mouse.recycle();
+        }
     }
 
     @Test public void playPauseAndContinueWithoutAudio() throws Exception {
@@ -138,8 +184,28 @@ public class ViewerTest {
             awaitButton(activity,"Play level 1").performClick();
             PlayDeck deck=(PlayDeck)awaitButton(activity,"Jump").getParent();
             layoutDeck(deck,320,496);
+            PlaySurface game=(PlaySurface)deck.getChildAt(0);
+            long down=SystemClock.uptimeMillis();
+            TerrainCheck.fingers(deck,down,MotionEvent.ACTION_DOWN,.5f,.5f,false);
+            assertTrue(game.input.x()==0 && game.input.y()==0);
+            TerrainCheck.fingers(deck,down,MotionEvent.ACTION_MOVE,.88f,.82f,false);
+            assertTrue("Diagonal swimming input",game.input.x()==1 && game.input.y()==1);
+            TerrainCheck.fingers(deck,down,MotionEvent.ACTION_MOVE,-.2f,.5f,false);
+            assertTrue("Must retain direction outside pad bounds",game.input.x()==-1 && game.input.y()==0);
             layoutDeck(deck,732,302);
-            View game=deck.getChildAt(0);
+            assertEquals("Rotation must not leave a direction held",0,game.input.x());
+            MotionEvent right=TerrainCheck.stick(.8f,.04f,0,0);
+            try { assertTrue(activity.dispatchGenericMotionEvent(right)); }
+            finally { right.recycle(); }
+            assertEquals(1,game.input.x());
+            activity.dispatchKeyEvent(TerrainCheck.button(KeyEvent.KEYCODE_BUTTON_START,KeyEvent.ACTION_DOWN));
+            AlertDialog padMenu=ShadowAlertDialog.getLatestAlertDialog();
+            assertNotNull(padMenu);
+            assertTrue("Start pauses and stops movement",padMenu.isShowing() && game.input.x()==0);
+            padMenu.dispatchKeyEvent(TerrainCheck.button(KeyEvent.KEYCODE_BUTTON_START,KeyEvent.ACTION_UP));
+            padMenu.dispatchKeyEvent(TerrainCheck.button(KeyEvent.KEYCODE_BUTTON_START,KeyEvent.ACTION_DOWN));
+            Shadows.shadowOf(Looper.getMainLooper()).idle();
+            assertFalse("Start must also resume",padMenu.isShowing());
             for (int action:new int[]{MotionEvent.ACTION_DOWN,MotionEvent.ACTION_UP}) {
                 MotionEvent e=MotionEvent.obtain(0,10,action,game.getRight()-24,game.getTop()+40,0);
                 try { assertTrue(deck.dispatchTouchEvent(e)); } finally { e.recycle(); }

@@ -36,6 +36,24 @@ PlatformPlayer hero_at(Point p) {
     return h;
 }
 
+void guide_contact() {
+    Game g;
+    g.lines={{-500,0,500,0,1000,3}};
+    g.hero=hero_at({-200,0});
+    g.guides={{{0,0},"tutorial"}};
+    int greetings=0;
+    for (int direction:{1,0,-1,1}) {
+        for (int i=0;i<80;++i) {
+            auto cues=step_game(g,direction,false);
+            if (cues.mask&(1u<<SoundCues::guide)) {
+                check(g.hint==0,"guide spoke outside its hint zone");
+                ++greetings;
+            }
+        }
+    }
+    check(g.hint==0 && greetings==1,"lingering or crossing the same guide again must not chatter");
+}
+
 void patrol() {
     std::vector<Segment> floor{{-1000,0,1000,0,2000,3}};
     auto all=synthetic();
@@ -379,6 +397,57 @@ Bytes read(const std::filesystem::path& path) {
     return {std::istreambuf_iterator<char>(f),{}};
 }
 
+void rope_grip(const std::filesystem::path& data,const PlatformPlayer& hero) {
+    Game g;
+    g.hero=hero;
+    auto& p=g.hero;
+    p.grip=0;
+    p.grounded=false;
+    p.velocity.x=2.5f;
+    for (auto pose:{Action::horizontal,Action::slide}) {
+        p.action=pose;
+        g.climbs={{pose,{-320,0},{320,pose==Action::slide ? 160.f : 0.f},{}}};
+        auto& rope=g.climbs.front();
+        for (int x=-320;x<=320;x+=16) {
+            auto& piece=rope.pieces.emplace_back();
+            piece.sprite="rope";
+            piece.x=float(x);
+            piece.y=rope.height(piece.x);
+            piece.width=18; piece.height=9;
+            piece.ox=-9; piece.oy=-4.5f;
+            piece.diffuse.fill({255,255,255,255});
+        }
+        Image line(18,9);
+        line.pixels.assign(18*9,{0,0,255,255});
+        auto name=std::filesystem::path(p.clip().sprite).filename().string();
+        auto mask=decode_tga(read(data/"objects"/"hero"/"normal"/("_"+name+".tga")));
+        for (auto& pixel:mask.pixels) pixel.a=pixel.r;
+        float height=rope.height(0);
+        Rect view{-64,int(height)-20,128,80};
+        auto load=[&](const std::string& key) -> const Image& { return key=="rope" ? line : mask; };
+        p.position={0,height+114};
+        Image bare(view.w,view.h);
+        draw_climbs(bare,view,g.climbs,p,load);
+        int grip=0;
+        for (int y=0;y<bare.h;++y) if (bare.pixels[y*bare.w+64].b) grip=y-4;
+        check(grip>=42 && grip<=48,"the occupied rope must dip beneath the player's weight");
+        for (int i=0;i<p.clip().frames;i++) {
+            p.phase=i*1024;
+            p.face_left=(i%2)!=0;
+            // Test both the initial catch tolerance and the settled grip.
+            p.position={0,height+114+(i==0 ? 7 : 0)};
+            Image out(view.w,view.h);
+            draw_game(out,view,g,load);
+            auto first=std::find_if(out.pixels.begin(),out.pixels.end(),[](Pixel c){return c.r>=100;});
+            int top=int(first-out.pixels.begin())/out.w;
+            int overlap=0;
+            for (std::size_t k=0;k<out.pixels.size();++k) if (bare.pixels[k].b && out.pixels[k].r>=100) ++overlap;
+            check(overlap>=8 && top>=grip-11 && top<=grip,
+                  "the loaded rope must dip to the supporting fist, not cross the face");
+        }
+    }
+}
+
 void installed(const std::filesystem::path& data) {
     auto bytes=read(data/"maps"/"map1-1.map");
     auto map=read_map(bytes);
@@ -436,6 +505,7 @@ void installed(const std::filesystem::path& data) {
 
     auto cat=read(data/"objects"/"hero"/"cat.ini");
     auto hero=platform_player(standing_player(read_player_spawn(bytes,map),lines,cat),cat);
+    rope_grip(data,hero);
     respawn_player(hero,{5600,-33});
     step_exit(exit,hero);
     check(std::abs(std::hypot(exit.look.x,exit.look.y)-8)<0.01f && exit.look.x<0,"pupils lean toward Alex");
@@ -493,6 +563,7 @@ void installed(const std::filesystem::path& data) {
 int main(int argc,char** argv) {
     try {
         patrol();
+        guide_contact();
         contact();
         shake();
         swimming();

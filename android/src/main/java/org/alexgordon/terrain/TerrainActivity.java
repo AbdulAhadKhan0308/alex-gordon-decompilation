@@ -7,6 +7,7 @@ import android.content.SharedPreferences;
 import android.net.Uri;
 import android.os.Bundle;
 import android.view.KeyEvent;
+import android.view.MotionEvent;
 import android.view.View;
 import android.widget.Button;
 import android.widget.FrameLayout;
@@ -120,12 +121,20 @@ public final class TerrainActivity extends Activity {
         AlertDialog.Builder pause=new AlertDialog.Builder(this).setTitle("Paused");
         if (game.hasAudio()) {
             SharedPreferences prefs=getSharedPreferences(PREFS,MODE_PRIVATE);
-            String[] keys={PlayAudio.MUSIC,PlayAudio.EFFECTS};
-            pause.setMultiChoiceItems(new String[]{"Music","Sound effects"},
-                    new boolean[]{prefs.getBoolean(keys[0],true),prefs.getBoolean(keys[1],true)},
+            String[] keys={PlayAudio.MUSIC,PlayAudio.EFFECTS,PlayAudio.GUIDE};
+            String[] labels=game.hasGuideAudio() ? new String[]{"Music","Sound effects","Penguin voice"} :
+                    new String[]{"Music","Sound effects"};
+            boolean[] checkedItems=new boolean[labels.length];
+            for (int i=0;i<labels.length;i++) checkedItems[i]=prefs.getBoolean(keys[i],!keys[i].equals(PlayAudio.GUIDE));
+            pause.setMultiChoiceItems(labels,checkedItems,
                     (dialog,i,checked) -> prefs.edit().putBoolean(keys[i],checked).apply());
         }
         showPaused(pause
+                .setOnKeyListener((dialog,key,event) -> {
+                    if (key!=KeyEvent.KEYCODE_BUTTON_START && key!=KeyEvent.KEYCODE_P) return false;
+                    if (event.getAction()==KeyEvent.ACTION_DOWN && event.getRepeatCount()==0) dialog.dismiss();
+                    return true;
+                })
                 .setPositiveButton("Resume",null)
                 .setNegativeButton("Replay",(dialog,which) -> game.replay())
                 .setNeutralButton("Viewer",(dialog,which) -> load(folder,null,null,null)));
@@ -195,7 +204,7 @@ public final class TerrainActivity extends Activity {
                     bounds=opened.bounds();
                     player=opened.playerAnchor();
                     audio=play ? new PlayAudio(getApplicationContext(),source,
-                            source.musicTrack(stage,opened.progress().limit>0)) : null;
+                            source.musicTrack(stage,opened.progress().limit>0),getSharedPreferences(PREFS,MODE_PRIVATE)) : null;
                 }
                 catch (IOException | SecurityException | IllegalArgumentException e) { opened.close(); throw e; }
                 runOnUiThread(() -> {
@@ -288,23 +297,13 @@ public final class TerrainActivity extends Activity {
     }
 
     @Override public boolean dispatchKeyEvent(KeyEvent e) {
-        if (game!=null && (e.getAction()==KeyEvent.ACTION_DOWN || e.getAction()==KeyEvent.ACTION_UP)) {
-            boolean down=e.getAction()==KeyEvent.ACTION_DOWN;
-            switch (e.getKeyCode()) {
-                case KeyEvent.KEYCODE_DPAD_LEFT: case KeyEvent.KEYCODE_A: game.holdLeft(down); return true;
-                case KeyEvent.KEYCODE_DPAD_RIGHT: case KeyEvent.KEYCODE_D: game.holdRight(down); return true;
-                case KeyEvent.KEYCODE_DPAD_UP:
-                    if (down && e.getRepeatCount()==0 && !game.steeringVertically()) game.jump();
-                    game.holdUp(down); return true;
-                case KeyEvent.KEYCODE_W: game.holdUp(down); return true;
-                case KeyEvent.KEYCODE_DPAD_DOWN: case KeyEvent.KEYCODE_S: game.holdDown(down); return true;
-                case KeyEvent.KEYCODE_CTRL_LEFT: case KeyEvent.KEYCODE_CTRL_RIGHT: game.holdBoost(down); return true;
-                case KeyEvent.KEYCODE_SPACE:
-                    if (down && e.getRepeatCount()==0) game.jump(); return true;
-                default: break;
-            }
-        }
+        if (game!=null && game.handleKey(e)) return true;
         return super.dispatchKeyEvent(e);
+    }
+
+    @Override public boolean dispatchGenericMotionEvent(MotionEvent e) {
+        if (game!=null && game.handleMotion(e)) return true;
+        return super.dispatchGenericMotionEvent(e);
     }
 
     private void releaseGrant(Uri uri) {

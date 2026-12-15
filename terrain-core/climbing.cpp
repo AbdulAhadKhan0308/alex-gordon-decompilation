@@ -7,6 +7,20 @@
 #include <stdexcept>
 
 namespace ag {
+namespace {
+void angle_segment(Tile& t,float slope) {
+    t.angle=-std::atan(slope)*57.29578f;
+    t.width=std::hypot(16.f,16.f*slope)+2;
+    t.ox=-t.width/2;
+}
+}
+
+float Climb::sag(float grip_x) const {
+    // On the 1-2 crossing the centre dips about 26 px, tapering to zero near either support.
+    float reach=std::min(grip_x-start.x,end.x-grip_x);
+    return std::clamp(.08f*reach,0.f,26.f);
+}
+
 std::vector<Climb> read_climbs(const Bytes& bytes, const Map& map, const std::vector<Segment>& lines) {
     // The first word of a placed tile is a one-based group reference. Adjacent ropes can be
     // only one tile apart; proximity alone cannot identify which pieces belong together.
@@ -43,11 +57,10 @@ std::vector<Climb> read_climbs(const Bytes& bytes, const Map& map, const std::ve
         if (c.pose!=Action::ladder) {
             float slope=c.vertical() ? 0 : (c.end.y-c.start.y)/(c.end.x-c.start.x);
             for (auto& t:c.pieces) {
-                if (!c.vertical()) t.y=c.height(t.x);
-                t.angle=c.vertical() ? -90.f : -std::atan(slope)*57.29578f;
-                t.width=std::hypot(16.f,16.f*slope)+2;
+                angle_segment(t,slope);
+                if (c.vertical()) t.angle=-90.f;
+                else t.y=c.height(t.x);
                 t.height=9;
-                t.ox=-t.width/2;
                 t.oy=-t.height/2;
             }
         }
@@ -69,15 +82,25 @@ void draw_climbs(Image& out, Rect view, const std::vector<Climb>& climbs, const 
                  const LoadSprite& load) {
     for (unsigned i=0;i<climbs.size();++i) {
         const auto& c=climbs[i];
-        if (int(i)!=p.grip || c.pose!=Action::vertical || p.swing==0) {
+        float dip=int(i)==p.grip && !c.vertical() ? c.sag(p.position.x) : 0;
+        if (dip>0) {
+            float slope=(c.end.y-c.start.y)/(c.end.x-c.start.x);
+            for (auto tile:c.pieces) {
+                const auto& end=tile.x<p.position.x ? c.start : c.end;
+                float bend=dip/(p.position.x-end.x);
+                tile.y+=bend*(tile.x-end.x);
+                angle_segment(tile,slope+bend);
+                draw_shaped(out,view,tile,load(tile.sprite),{},0);
+            }
+        } else if (int(i)!=p.grip || c.pose!=Action::vertical || p.swing==0) {
             draw_tiles(out,view,c.pieces,load);
-            continue;
-        }
-        float hand=p.position.y+p.body.y+16;
-        for (auto tile:c.pieces) {
-            float u=std::clamp((tile.y-c.start.y)/std::max(1.f,hand-c.start.y),0.f,1.f);
-            tile.x+=u*p.swing;
-            draw_shaped(out,view,tile,load(tile.sprite),{},0);
+        } else {
+            float hand=p.position.y+p.body.y+16;
+            for (auto tile:c.pieces) {
+                float u=std::clamp((tile.y-c.start.y)/std::max(1.f,hand-c.start.y),0.f,1.f);
+                tile.x+=u*p.swing;
+                draw_shaped(out,view,tile,load(tile.sprite),{},0);
+            }
         }
     }
 }

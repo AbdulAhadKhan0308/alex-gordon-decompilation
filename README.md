@@ -105,12 +105,14 @@ The app needs Android 8.0+ and an `arm64-v8a` phone or `x86_64` emulator.
      and the evening scenery in the folders above. Prefer copying `data` in
      full, including `maps\map.map` for the main campaign order.
 
-   In portrait the six controls sit below the game. In landscape they move
-   to the sides of a 4:3 view so the controls do not cover the HUD or crop
-   the floor. Rotating the phone keeps the running level. Hold **Left** or
-   **Right**, then tap **Jump**. On a PC emulator the arrow
-   keys (or WASD) and Space also work. Press **Jump** again during a jump
-   for a second jump. In water steer with all four directions,
+   Drag the left **movement pad** to steer, including diagonally. Release
+   it to stop. Hold right with your left thumb and press **Jump** with your
+   right; the jump starts on press, not release. With just a mouse or one
+   finger, slide up diagonally from a horizontal run to jump. Return to
+   horizontal and flick up again for a second jump. In water and on ropes,
+   dragging up steers instead of jumping. The controls sit below the game
+   in portrait and beside the 4:3 view in landscape.
+   In water steer with the pad,
    hold **Boost** (Ctrl) to swim faster, and use **Jump** near the surface
    to leave the water. Boosting into fish defeats them. Bubble springs restore
    air in submerged stages. Climb a vertical rope with **Up/Down**, swing with
@@ -135,8 +137,10 @@ The app needs Android 8.0+ and an `arm64-v8a` phone or `x86_64` emulator.
    The timer reads `MM:SS`; active boosts have individual countdowns.
    Tap **MENU** to pause, resume, replay or return to the viewer. With
    `music` and `sound` from your local data tree, this menu also has
-   independent **Music** and **Sound effects** switches. Both folders are
-   optional; audio files are not included in either APK.
+   independent **Music**, **Sound effects** and **Penguin voice** switches.
+   The optional guide greeting is off by default; when enabled, each guide
+   chirps on the first approach in a level run, not on every hint redraw.
+   Both folders are optional; audio files are not included in either APK.
    After **GAME OVER!** or **TRY AGAIN!**, tap to retry. **Respawn** returns Alex to the last
    Lucky without costing a life. Money, coins, and level stars are kept across respawns. **Viewer**
    at the top returns to the inspection view, where you can change folders. The original
@@ -152,6 +156,36 @@ The app needs Android 8.0+ and an `arm64-v8a` phone or `x86_64` emulator.
    starts at 1-1. **Replay** resets the current stage. A failed challenge
    restarts with its original time and inventory. A save cannot be loaded over
    changed MAP/WRF files. The original game folder is never written to.
+
+### Controller and emulator playtesting
+
+| Action | Keyboard | Android gamepad |
+| --- | --- | --- |
+| Steer / swim / climb | WASD or arrow keys | Left stick or D-pad |
+| Jump / jump again / release a rope | Space | A |
+| Swim boost / tiptoe | Hold Ctrl | Hold X, RB or RT |
+| Pause / resume | P | Start |
+
+For a physical phone, pair your gamepad directly with Android. For the
+Windows emulator, focus the emulator window and try **D + Space** first.
+If a gamepad connected to Windows isn't visible to the guest, use
+[scrcpy gamepad forwarding](https://github.com/Genymobile/scrcpy/blob/master/doc/gamepad.md)
+when the guest supports UHID. With the emulator already running:
+
+```powershell
+adb devices
+scrcpy -s emulator-5586 --gamepad=uhid
+```
+
+Use the actual serial from `adb devices`. For keyboard-only forwarding, a
+Windows key mapper can send WASD, Space, Ctrl and P instead. If your AVD
+doesn't accept held keys, enable keyboard input in its hardware profile.
+
+For a hands-on check, try 1-1 for running jumps, two jumps, steering while
+boosting, surfacing and returning from pause. In 1-2 stop midway across
+the horizontal rope, reverse, then jump off and try the diagonal slide.
+Unplug the controller while holding a direction: the character should stop.
+Check both phone orientations on a real touchscreen for thumb reach.
 
 The [document reader](android/src/main/java/org/alexgordon/terrain/GameFolder.java)
 enumerates provider IDs rather than assuming a URI is a filesystem path.
@@ -214,12 +248,14 @@ For example `160RDB` swims down-right with boost for 1.6 seconds. There are no
 position commands. Expect `result=PASS`, `50 clears: 35 campaign, 15 bonus
 (10 collection)` and `INSTRUMENTATION_CODE: -1`. This exercises the actual
 simulation in accelerated input batches, not every display frame or touch gesture.
-The device check also dispatches two simultaneous touches to the live
-[mobile controls](android/src/main/java/org/alexgordon/terrain/PlayDeck.java),
-checks that Alex moves and jumps and verifies that cancelling the gesture stops movement.
-With both audio switches enabled and both Ogg folders present, add `-e audio true`
-before the instrumentation component to check music playback, a gameplay
-effect and pause/resume. The check uses Android's audio APIs, not a microphone.
+The device check also dispatches pad drags, a two-finger running jump, a
+single-pointer flick, cancellation, and simulated stick and button events
+to the live [mobile controls](android/src/main/java/org/alexgordon/terrain/PlayDeck.java).
+For a shorter check use `-e controls true` instead of `-e courses all`.
+With both Ogg folders present, add `-e audio true` before the instrumentation
+component to test music, a gameplay effect, pause/resume and the optional
+guide voice using isolated test settings. These checks use Android events
+and audio APIs, not a physical gamepad or microphone.
 
 **Host verification without the Google SDK:** the [Android framework test](tests/android-host/)
 uses Robolectric API 35, native graphics, a local test document provider, the
@@ -382,7 +418,10 @@ contact commit `0x414540`
   gauge (4:42-4:56); steering, acceleration and the jump threshold are approximations.
 - [Climbing](terrain-core/climbing.cpp): type 1109 pieces refer to their group
   by the leading one-based word. Properties 100 and 101 distinguish ladders and
-  orientation. Swing and slide motion are port approximations.
+  orientation. The drawn rope dips toward the supporting hand, leaving the
+  physics probe and release timing unchanged. The visual grip follows the
+  raised fist of the horizontal and sliding strips rather than the head.
+  Sag, swing and slide motion are port approximations.
 - [Platforms](terrain-core/platforms.cpp): moving platforms use their signed
   MAP travel and timing, and springboards use the placed impulse and thrust.
   Fragile and falling floors take their collision surfaces with them instead of

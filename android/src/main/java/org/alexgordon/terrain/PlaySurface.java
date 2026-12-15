@@ -5,7 +5,9 @@ import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.graphics.Paint;
 import android.graphics.Rect;
+import android.hardware.input.InputManager;
 import android.os.SystemClock;
+import android.view.KeyEvent;
 import android.view.MotionEvent;
 import android.view.View;
 import java.io.IOException;
@@ -27,7 +29,8 @@ final class PlaySurface extends View {
     private final Paint paint = new Paint();
     private final Rect screen = new Rect();
     private final Runnable pump = this::pump;
-    private boolean running, busy, closed, left, right, up, down, boost, jump, respawn, restart;
+    final PlayInput input=new PlayInput();
+    private boolean running, busy, closed, jump, respawn, restart;
     private long clock;
     private NativeLevel.Progress progress;
     private Bitmap frame;
@@ -69,12 +72,21 @@ final class PlaySurface extends View {
     }
     void replay() { restart=true; }
     boolean hasAudio() { return audio.available(); }
+    boolean hasGuideAudio() { return audio.hasGuide(); }
 
-    void holdLeft(boolean held) { left=held; }
-    void holdRight(boolean held) { right=held; }
-    void holdUp(boolean held) { up=held; }
-    void holdDown(boolean held) { down=held; }
-    void holdBoost(boolean held) { boost=held; }
+    @Override protected void onAttachedToWindow() {
+        super.onAttachedToWindow();
+        getContext().getSystemService(InputManager.class).registerInputDeviceListener(input,null);
+    }
+    @Override protected void onDetachedFromWindow() {
+        getContext().getSystemService(InputManager.class).unregisterInputDeviceListener(input);
+        super.onDetachedFromWindow();
+    }
+
+    boolean handleKey(KeyEvent event) {
+        return running && input.key(event,steeringVertically(),this::jump,menu);
+    }
+    boolean handleMotion(MotionEvent event) { return running && input.motion(event); }
     boolean steeringVertically() { return progress!=null && (progress.swimming() || progress.grip>=0); }
     void jump() {
         if (!running) return;
@@ -83,9 +95,14 @@ final class PlaySurface extends View {
     }
     void requestRespawn() {
         if (running && !finished()) {
-            left=right=up=down=boost=jump=false;
+            clearInput();
             respawn=true;
         }
+    }
+
+    void clearInput() {
+        input.clear();
+        jump=false;
     }
 
     void resumeGame() {
@@ -96,7 +113,8 @@ final class PlaySurface extends View {
         postOnAnimation(pump);
     }
     void pauseGame() {
-        running=left=right=up=down=boost=jump=respawn=restart=false;
+        running=respawn=restart=false;
+        clearInput();
         audio.pause();
         removeCallbacks(pump);
     }
@@ -136,9 +154,8 @@ final class PlaySurface extends View {
         clock=now-elapsed%10;
         final boolean pressed=ticks>0 && jump;
         if (ticks>0) jump=false;
-        int direction=(right?1:0)-(left?1:0);
-        int vertical=(down?1:0)-(up?1:0);
-        boolean boosting=boost;
+        int direction=input.x(), vertical=input.y();
+        boolean boosting=input.boost();
         final boolean retry=respawn, replay=restart;
         respawn=restart=false;
         final int target=slot;

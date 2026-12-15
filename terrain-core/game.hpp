@@ -13,7 +13,7 @@
 
 namespace ag {
 struct Secret { Rect area; bool found{}; };
-struct Guide { Point anchor; std::string message; };
+struct Guide { Point anchor; std::string message; bool greeted{}; };
 struct Objective {
     int seconds{};
     unsigned required{};
@@ -26,7 +26,7 @@ struct Objective {
 struct SoundCues {
     enum Key { jump, double_jump, land, splash, boost, low_air, refill, swim, hit, death, win, checkpoint,
                secret, small_coin, big_coin, treasure, star, life, heart, freeze, sleep, lava, ice, box,
-               stomp, pad, flag, opening, opened, rope, count };
+               stomp, pad, flag, opening, opened, rope, guide, count };
     static_assert(count<=32);
     static const std::array<std::string,count> files;
     std::uint32_t mask{};

@@ -16,7 +16,7 @@ import java.util.BitSet;
 
 /** Open local Ogg files on the level worker. Playback and focus changes run on the UI thread. */
 final class PlayAudio implements AutoCloseable {
-    static final String MUSIC="play-music", EFFECTS="play-effects";
+    static final String MUSIC="play-music", EFFECTS="play-effects", GUIDE="play-guide";
     private static final String TAG="PlayAudio";
     private static final AudioAttributes ATTRIBUTES=new AudioAttributes.Builder()
             .setUsage(AudioAttributes.USAGE_GAME).setContentType(AudioAttributes.CONTENT_TYPE_MUSIC).build();
@@ -27,17 +27,21 @@ final class PlayAudio implements AutoCloseable {
     private final BitSet loaded=new BitSet();
     private MediaPlayer music;
     private SoundPool effects;
-    private boolean active, focused, musicEnabled, effectsEnabled;
+    private boolean active, focused, musicEnabled, effectsEnabled, guideEnabled;
+    private int guide=-1;
 
-    PlayAudio(Context context,GameFolder folder,String track) throws IOException {
+    PlayAudio(Context context,GameFolder folder,String track,SharedPreferences settings) throws IOException {
         manager=context.getSystemService(AudioManager.class);
-        prefs=context.getSharedPreferences(TerrainActivity.PREFS,Context.MODE_PRIVATE);
+        prefs=settings;
         focus=new AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN).setAudioAttributes(ATTRIBUTES)
                 .setOnAudioFocusChangeListener(this::onFocus,new Handler(Looper.getMainLooper())).build();
         String[] keys=NativeLevel.soundKeys();
         samples=new int[keys.length];
         loadMusic(folder,track);
-        for (int i=0;i<keys.length;i++) loadEffect(folder,keys[i],i);
+        for (int i=0;i<keys.length;i++) {
+            loadEffect(folder,keys[i],i);
+            if (keys[i].startsWith("tutorial_speech") && samples[i]!=0) guide=i;
+        }
     }
 
     private void loadMusic(GameFolder folder,String track) {
@@ -79,13 +83,15 @@ final class PlayAudio implements AutoCloseable {
     }
 
     boolean available() { return music!=null || effects!=null; }
+    boolean hasGuide() { return guide>=0; }
     boolean playingMusic() { return music!=null && music.isPlaying(); }
 
     void resume() {
         if (active || !available()) return;
         musicEnabled=music!=null && prefs.getBoolean(MUSIC,true);
         effectsEnabled=effects!=null && prefs.getBoolean(EFFECTS,true);
-        if (!musicEnabled && !effectsEnabled) return;
+        guideEnabled=hasGuide() && prefs.getBoolean(GUIDE,false);
+        if (!musicEnabled && !effectsEnabled && !guideEnabled) return;
         active=true;
         if (manager.requestAudioFocus(focus)==AudioManager.AUDIOFOCUS_REQUEST_GRANTED)
             onFocus(AudioManager.AUDIOFOCUS_GAIN);
@@ -103,13 +109,16 @@ final class PlayAudio implements AutoCloseable {
     }
 
     boolean play(int cues) {
-        if (!focused || !effectsEnabled) return false;
+        if (!focused || effects==null) return false;
         boolean played=false;
         while (cues!=0) {
-            int id=samples[Integer.numberOfTrailingZeros(cues)];
+            int index=Integer.numberOfTrailingZeros(cues);
             cues&=cues-1;
+            if (index==guide ? !guideEnabled : !effectsEnabled) continue;
+            int id=samples[index];
             if (id==0 || !loaded.get(id)) continue;
-            if (effects.play(id,.85f,.85f,1,0,1f)!=0) played=true;
+            float volume=index==guide ? .3f : .85f;
+            if (effects.play(id,volume,volume,1,0,1f)!=0) played=true;
             else Log.w(TAG,"Cannot play sample "+id);
         }
         return played;

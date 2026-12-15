@@ -13,7 +13,7 @@ const std::array<std::string,SoundCues::count> SoundCues::files{
     "hero_air_charge","hero_swim0","hero_damage0","hero_death","hero_win","checkpoint","secret",
     "bonus_coin_sm","bonus_coin_bg","bonus_diamond","bonus_star","bonus_life","bonus_health",
     "bonus_freeze","bonus_sleep","bonus_lava","bonus_ice","box","hero_kick","jumpad_1",
-    "win_flag","win_start_destr","win_finish_destr","hero_rope0"
+    "win_flag","win_start_destr","win_finish_destr","hero_rope0","tutorial_speech2"
 };
 
 namespace {
@@ -282,6 +282,10 @@ SoundCues step_game(Game& g, Controls input) {
     auto box=hero_box(p);
     auto secrets=g.goal.found;
     check_zones(g,box,crushed);
+    if (g.hint>=0 && !g.guides[g.hint].greeted) {
+        g.guides[g.hint].greeted=true;
+        cues.add(SoundCues::guide);
+    }
     if (g.health<health) cues.add(p.dying ? SoundCues::death : SoundCues::hit);
     if (g.goal.notice_ticks>0) --g.goal.notice_ticks;
     if (g.goal.found!=secrets) {
@@ -482,8 +486,18 @@ void draw_game(Image& img, Rect view, Game& g, const LoadSprite& load) {
             turn.angle=(p.face_left ? 360.f : -360.f)*p.phase/1024;
             turn.diffuse.fill({255,255,255,255});
             draw_shaped(img,view,turn,strip,{},0);
-        } else draw_player_frame(img,view,p.position,strip,a.frames,std::min(p.phase/1024,a.frames-1),ox,a.offset_y,
-                                 p.face_left,hero_opacity(g.exit));
+        } else {
+            Point anchor=p.position;
+            int frame=std::min(p.phase/1024,a.frames-1);
+            if (p.grip>=0 && (p.action==Action::horizontal || p.action==Action::slide)) {
+                // The grab probe is inside the body. The supporting fist is near the top of the strip.
+                const auto& rope=g.climbs.at(p.grip);
+                int hand=p.action==Action::horizontal ? 8 : 6;
+                anchor.y=rope.height(p.position.x)+rope.sag(p.position.x)-hand-a.offset_y;
+                if (p.action==Action::horizontal && !p.velocity.x) frame=0;
+            }
+            draw_player_frame(img,view,anchor,strip,a.frames,frame,ox,a.offset_y,p.face_left,hero_opacity(g.exit));
+        }
     }
     g.platforms.draw_rotators(img,view,load);
     draw_collectibles(img,view,g.loot,lookup,g.ticks);
