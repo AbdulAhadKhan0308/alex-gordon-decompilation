@@ -50,6 +50,7 @@ struct EnemyContact {
 Enemies read_enemies(const Bytes& map_bytes, const Map& map, const LoadData& load);
 std::vector<std::string> enemy_sprite_keys(const Enemies& enemies);
 void step_enemies(Enemies& enemies, const std::vector<Segment>& lines, const PlatformPlayer& hero);
+void roll_over_enemies(Enemies& enemies, Rect barrel);
 EnemyContact touch_enemies(Enemies& enemies, PlatformPlayer& hero, bool boosting);
 void draw_enemies(Image& target, Rect view, const Enemies& enemies, const CollectibleSpriteLookup& lookup);
 }

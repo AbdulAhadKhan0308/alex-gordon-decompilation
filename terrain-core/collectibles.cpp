@@ -129,9 +129,14 @@ void LevelCollectibles::step_loose(const std::vector<Segment>& lines) {
     for (auto& c : items) {
         if (!c.loose || c.collected) continue;
         ++c.age;
+        if (c.settled) continue;
         c.vy+=0.5f;
         Point at{c.x,c.y}, v{c.vx*0.95f,c.vy};
-        if (move_body(at,v,c.body,lines)) v.x*=0.8f;
+        if (move_body(at,v,c.body,lines)) {
+            v.x*=0.8f;
+            // Loose pickups use only the fixed WRF lines. Stop sweeping settled drops from large bursts.
+            if (v.y==0 && std::abs(v.x)<.001f) { v.x=0; c.settled=true; }
+        }
         c.x=at.x; c.y=at.y; c.vx=v.x; c.vy=v.y;
     }
 }

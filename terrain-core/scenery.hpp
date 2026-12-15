@@ -72,7 +72,7 @@ Rect layer_view(float scroll_x, float scroll_y, Rect camera);
 struct HeroContact { bool present{}; Rect box{}; float vx{}, vy{}; };
 // Advances every animated quad by one 10 ms tick.
 void step_scenery(Scenery& scenery, const HeroContact& hero);
-// Draws placed actors kept in a scenery slot (1105 exit door, 1106 flagstick) in layer space.
+// Draws placed actors kept in a scenery slot (1105 exit door, 1106 flagstick, 1110 press) in layer space.
 using SceneryActor = std::function<void(Image& target, Rect layer_view, const SceneryQuad& quad)>;
 // `after` runs once each group has been drawn, for actors that belong to one of its layers.
 // Without `actor`, door and flagstick quads draw as plain sprites.

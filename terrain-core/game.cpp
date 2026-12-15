@@ -19,7 +19,16 @@ Rect hero_box(const PlatformPlayer& p) {
 
 void respawn(Game& g) {
     g.platforms.rider=-1;
-    for (auto& t:g.platforms.items) if (t.kind==Platform::single_use) t.timer=0;
+    for (auto& t:g.platforms.items) {
+        if (t.kind==Platform::single_use) t.timer=0;
+        if (t.kind==Platform::barrel) {
+            t.timer=0;
+            t.velocity={};
+            t.tile.x=t.origin.x;
+            t.tile.y=t.origin.y;
+            t.tile.angle=0;
+        }
+    }
     respawn_player(g.hero,g.checkpoints.respawn_anchor(g.spawn));
     // Port choice: snap like the camera's lock path rather than scrolling back across the level.
     g.camera.snap(camera_target(g.hero));
@@ -77,7 +86,7 @@ void read_zones(Game& g,const Bytes& bytes,const Map& map,const LoadData& load) 
     }
 }
 
-void check_zones(Game& g,Rect box) {
+void check_zones(Game& g,Rect box,bool crushed) {
     auto& p=g.hero;
     g.hint=-1;
     if (p.dying || p.winning) return;
@@ -93,7 +102,7 @@ void check_zones(Game& g,Rect box) {
         g.outcome=Game::failed;
         return;
     }
-    bool damage=g.lava && !g.lava_ticks && box.y+box.h>0;
+    bool damage=crushed || (g.lava && !g.lava_ticks && box.y+box.h>0);
     for (const auto& tile:g.hazards) {
         if (g.lava_ticks && g.lava) continue;
         auto area=box_of(tile);
@@ -167,6 +176,8 @@ std::vector<std::string> game_sprite_keys(const Game& g) {
     for (const auto& platform:g.platforms.items) {
         keys.push_back(platform.tile.sprite);
         if (platform.kind==Platform::fragile) keys.push_back("objects/crack/crack");
+        if (platform.kind==Platform::crate || platform.kind==Platform::barrel)
+            for (const auto& sprite:g.platforms.debris.styles.front().sprites) keys.push_back(sprite);
     }
     if (!g.water.springs.empty()) keys.push_back("fx/bubble_big");
     if (!g.guides.empty()) {
@@ -202,11 +213,12 @@ void step_game(Game& g, Controls input) {
         return;
     }
     auto fixed=g.lines.size();
-    g.platforms.advance(p,g.lines,g.ticks);
+    bool crushed=g.platforms.advance(p,g.lines,g.ticks,input);
     float previous_y=p.position.y;
     p.ice_boots=g.ice_ticks>0;
     step_player(p,g.lines,input,g.water,g.climbs);
-    g.platforms.land(p,previous_y);
+    auto box_drop=g.platforms.land(p,previous_y);
+    if (box_drop) g.loot.drop(*box_drop,5+g.enemies.rand15()%5,60,120,g.enemies.rng);
     g.lines.resize(fixed);
     if (!p.air) g.health=0;
     if (g.freeze_ticks) --g.freeze_ticks;
@@ -214,6 +226,9 @@ void step_game(Game& g, Controls input) {
     if (g.lava_ticks) --g.lava_ticks;
     if (g.ice_ticks) --g.ice_ticks;
     if (!g.freeze_ticks && !g.sleep_ticks) step_enemies(g.enemies,g.lines,p);
+    for (const auto& t:g.platforms.items)
+        if (t.kind==Platform::barrel && !t.broken() && std::abs(t.velocity.x)>1)
+            roll_over_enemies(g.enemies,box_of(t.tile));
     auto hit=g.sleep_ticks ? EnemyContact{} : touch_enemies(g.enemies,p,input.boost && (input.x || input.y));
     if (hit.drops) g.loot.drop(hit.at,hit.drops,hit.angle0,hit.angle1,g.enemies.rng);
     if (hit.damage) {
@@ -222,7 +237,7 @@ void step_game(Game& g, Controls input) {
     }
     g.camera.follow(camera_target(p));
     auto box=hero_box(p);
-    check_zones(g,box);
+    check_zones(g,box,crushed);
     if (g.outcome==Game::failed) return;
     if (!p.dying) {
         g.checkpoints.step(p);
@@ -260,23 +275,23 @@ void respawn_at_checkpoint(Game& g) {
 
 std::vector<int> save_progress(const Game& start, const Game& game) {
     const auto& g=game.outcome==Game::game_over || game.outcome==Game::failed ? start : game;
-    std::vector<int> saved={2,int(start.loot.score),start.lives,int(g.loot.score),g.lives,g.health,
+    std::vector<int> saved={3,int(start.loot.score),start.lives,int(g.loot.score),g.lives,g.health,
                             int(g.checkpoints.current),g.elapsed_ticks(),int(g.outcome)};
     for (const auto& marker:g.checkpoints.markers) saved.push_back(marker.clip!=0);
     for (const auto& item:g.loot.items) if (!item.loose) saved.push_back(item.collected);
     for (const auto& enemy:g.enemies.list) saved.push_back(!enemy.active || enemy.state==16);
     for (const auto& zone:g.goal.secrets) saved.push_back(zone.found);
-    for (const auto& t:g.platforms.items) if (t.kind==Platform::fragile) saved.push_back(t.timer==t.period);
+    for (const auto& t:g.platforms.items) if (t.persistent(saved[0])) saved.push_back(t.broken());
     return saved;
 }
 
 void restore_progress(Game& start, Game& game, const std::vector<int>& saved) {
     const auto count=start.checkpoints.markers.size();
-    const std::size_t old_size=9+count+start.loot.items.size()+start.enemies.list.size();
-    const auto fragile=std::count_if(start.platforms.items.begin(),start.platforms.items.end(),
-                                    [](const Platform& t){ return t.kind==Platform::fragile; });
-    if (saved.empty() || !((saved[0]==1 && saved.size()==old_size) ||
-        (saved[0]==2 && saved.size()==old_size+start.goal.secrets.size()+fragile)) ||
+    if (saved.empty() || saved[0]<1 || saved[0]>3) throw std::runtime_error("unsupported level save version");
+    std::size_t expected=9+count+start.loot.items.size()+start.enemies.list.size();
+    if (saved[0]>=2) expected+=start.goal.secrets.size();
+    for (const auto& t:start.platforms.items) if (t.persistent(saved[0])) ++expected;
+    if (saved.size()!=expected ||
         saved[1]<0 || saved[2]<=0 || saved[3]<saved[1] || saved[4]<=0 ||
         saved[5]<1 || saved[5]>5 || saved[6]<0 || std::size_t(saved[6])>count || saved[7]<0 ||
         (saved[8]!=Game::playing && saved[8]!=Game::complete) ||
@@ -306,7 +321,7 @@ void restore_progress(Game& start, Game& game, const std::vector<int>& saved) {
             zone.found=true;
             ++game.goal.found;
         }
-        for (auto& t:game.platforms.items) if (t.kind==Platform::fragile && *flag++) t.timer=t.period;
+        for (auto& t:game.platforms.items) if (t.persistent(saved[0]) && *flag++) t.timer=t.period;
     }
     if (game.checkpoints.current) respawn(game);
     if (saved[8]==Game::complete) {
@@ -329,7 +344,13 @@ void restore_progress(Game& start, Game& game, const std::vector<int>& saved) {
 }
 
 void draw_game(Image& img, Rect view, Game& g, const LoadSprite& load) {
-    SceneryActor actor=[&](Image& out, Rect v, const SceneryQuad& q) { draw_exit(out,v,q,g.exit,load); };
+    SceneryActor actor=[&](Image& out, Rect v, const SceneryQuad& q) {
+        if (q.type==1110) {
+            auto tile=q.tile;
+            tile.y+=g.platforms.presses.at(tile.instance).extension(g.ticks);
+            draw_tiles(out,v,{tile},load);
+        } else draw_exit(out,v,q,g.exit,load);
+    };
     CollectibleSpriteLookup lookup=[&](const std::string& key) { return std::cref(load(key)); };
     draw_scenery(img,view,g.scenery.back,load,{},actor);
     draw_tiles(img,view,g.hazards,load);

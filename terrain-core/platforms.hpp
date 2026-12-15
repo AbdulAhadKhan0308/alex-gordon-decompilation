@@ -1,25 +1,39 @@
 #pragma once
 
-#include "player.hpp"
+#include "particles.hpp"
+
+#include <map>
 
 namespace ag {
 struct Platform {
-    enum Kind { lift, spring, falling, fragile, single_use } kind;
+    enum Kind { lift, spring, falling, fragile, single_use, crate, barrel } kind;
     Tile tile;
-    Point origin{}, travel{}, impulse{};
+    Point origin{}, travel{}, impulse{}, velocity{};
     float width{}, stretch{}, thrust{}, inset{};
     std::vector<Segment> surfaces;
     int period{}, pause{}, offset{}, timer{};
     float top() const { return tile.y+tile.oy+inset; }
-    bool broken() const { return (kind==fragile || kind==single_use) && timer>=period; }
+    float left() const { return tile.x+tile.ox+(kind==crate ? (tile.width-width)/2 : 0); }
+    float right() const { return left()+(kind==crate ? width : tile.width); }
+    bool broken() const { return (kind==fragile || kind==single_use || kind==crate || kind==barrel) && timer>=period; }
+    bool persistent(int version) const { return (kind==fragile && version>=2) || (kind==crate && version>=3); }
+};
+
+struct Press {
+    float left, right, base, travel;
+    int fall, hold, rise, offset;
+    float extension(std::uint64_t tick) const;
 };
 
 struct Platforms {
     std::vector<Platform> items;
+    std::map<unsigned,Press> presses;
+    ParticleSystem debris;
     int rider=-1;
-    // Append one-way surfaces to the collision set for this tick and carry an existing rider.
-    void advance(PlatformPlayer& hero, std::vector<Segment>& lines, std::uint64_t tick);
-    void land(PlatformPlayer& hero, float previous_y);
+    Platforms();
+    // Append collision faces for one tick, carry a passenger and report a press closing on the player.
+    bool advance(PlatformPlayer& hero, std::vector<Segment>& lines, std::uint64_t tick, Controls& input);
+    std::optional<Point> land(PlatformPlayer& hero, float previous_y);
     void draw(Image& target, Rect view, const LoadSprite& load) const;
 };
 

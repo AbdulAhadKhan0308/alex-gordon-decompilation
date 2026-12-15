@@ -40,6 +40,13 @@ bool blocked(const Enemy& t, const EnemyConfig& c, const std::vector<Segment>& l
 
 void pick_idle(Enemies& all, Enemy& t) { t.clip=1+unsigned(all.rand15()%3); t.phase=0; }
 
+void stun(Enemy& t) {
+    if (t.kind>Species::leopard) { t.active=false; return; }
+    t.state=16;
+    t.velocity={0,-10};
+    t.stunned_ticks=0;
+}
+
 EnemyConfig config(Species kind,const LoadData& load) {
     static const char* names[]={"dog/dog","panda/panda","hiena/hiena","archer/archer","hippo/hippo",
         "beaver/beaver","hedgehog/hedgehog","turtle/turtle","bars/bars","fish/fish","shark/shark","fly_bird/fly_bird",
@@ -220,6 +227,16 @@ void step_enemies(Enemies& all, const std::vector<Segment>& lines, const Platfor
     }
 }
 
+void roll_over_enemies(Enemies& all,Rect barrel) {
+    for (auto& t:all.list) {
+        if (!t.active || t.state==16 || t.kind>Species::leopard) continue;
+        auto body=all.configs.at(t.kind).body;
+        float left=t.position.x+body.x,top=t.position.y+body.y;
+        if (left<barrel.x+barrel.w && barrel.x<left+body.w && top<barrel.y+barrel.h && barrel.y<top+body.h)
+            stun(t);
+    }
+}
+
 EnemyContact touch_enemies(Enemies& all, PlatformPlayer& hero, bool boosting) {
     EnemyContact result;
     if (hero.dying || hero.winning) return result;
@@ -233,11 +250,7 @@ EnemyContact touch_enemies(Enemies& all, PlatformPlayer& hero, bool boosting) {
         bool swimmer=t.kind==Species::fish || t.kind==Species::shark || t.kind==Species::jumping_fish;
         bool stomp=!swimmer && t.kind!=Species::mine && t.kind!=Species::hedgehog && feet<ty+0.8*c.body.h;
         if (stomp || (swimmer && hero.swimming && boosting)) {
-            if (t.kind<=Species::leopard) {
-                t.state=16;
-                t.velocity={0,-10};
-                t.stunned_ticks=0;
-            } else t.active=false;
+            stun(t);
             if (stomp) bounce_player(hero,c.impulse,c.impulse_ticks);
             result.drops=c.drop_min+((all.rand15()*c.drop_delta)>>15);
             result.angle0=c.drop_angle0;

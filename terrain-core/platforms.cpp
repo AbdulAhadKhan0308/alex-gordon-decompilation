@@ -6,18 +6,88 @@
 #include <stdexcept>
 
 namespace ag {
+namespace {
+void shatter(Platform& item,ParticleSystem& debris) {
+    item.timer=item.period;
+    const auto& t=item.tile;
+    for (unsigned i=0;i<9;++i)
+        debris.spawn(0,i%3,{t.x+t.ox+t.width*.5f,t.y+t.oy+t.height*.5f},
+                     {float(i)-4,-3.f-float((i*7)%5)},450+i*15,i*2.4f);
+}
+
+void sides(std::vector<Segment>& lines,const PlatformPlayer& p,float left,float right,float top,float bottom) {
+    // Do not push a passenger sideways when the support moves under their feet.
+    float x=p.position.x+p.body.x;
+    if (x+p.body.w<=left+.002f) lines.push_back({left,bottom,left,top,bottom-top,3});
+    else if (x>=right-.002f) lines.push_back({right,top,right,bottom,bottom-top,3});
+}
+
+void roll(Platform& barrel,PlatformPlayer& p,Controls& input,bool riding,const std::vector<Segment>& lines) {
+    auto& t=barrel.tile;
+    auto& v=barrel.velocity;
+    float x=p.position.x+p.body.x, y=p.position.y+p.body.y;
+    float gap=input.x>0 ? barrel.left()-x-p.body.w : x-barrel.left()-t.width;
+    bool pushing=gap>=-.002f && gap<5 && y<barrel.top()+t.height && y+p.body.h>barrel.top()+10;
+    if (!p.dying && !p.winning && !p.swimming && input.x && (riding || pushing)) {
+        v.x=input.x*(riding ? 4.f : 3.f);
+        if (riding && !input.jump) {
+            p.face_left=input.x<0;
+            input.x=0;
+        }
+    }
+    v.y=std::min(v.y+.5f,8.f);
+    Point at{t.x,t.y};
+    move_body(at,v,{int(t.ox),int(t.oy),int(t.width),int(t.height)},lines);
+    t.angle=std::fmod(t.angle-(at.x-t.x)*360.f/(3.14159265f*t.width),360.f);
+    t.x=at.x;
+    t.y=at.y;
+}
+}
+
+Platforms::Platforms() {
+    debris.styles.push_back({{"fx/wood1","fx/wood2","fx/wood3"},false,true,.32f,.98f,.65f,
+        {{{1,0,255,255,255,255},{.85f,3.9f,255,255,255,255},{.5f,6.28f,255,255,255,0}}}});
+}
+
+float Press::extension(std::uint64_t tick) const {
+    int t=int((tick+offset)%(fall+hold+rise));
+    if (t<fall) {
+        float u=float(t)/fall;
+        return travel*u*u;
+    }
+    // The first 2-3 press rises immediately after impact and pauses at the top (46:21-46:24).
+    return travel*std::max(0.f,1-(t-fall)/float(rise));
+}
+
 Platforms read_platforms(const Bytes& bytes,const Map& map,std::vector<Segment>& lines) {
     Platforms platforms;
     for (unsigned i=0;i<map.instances.size();++i) {
         auto b=map.instances[i];
         auto type=map.definitions[b.tag].tag;
-        if (type!=1101 && type!=1102 && type!=1117 && type!=208) continue;
+        if (type!=1101 && type!=1102 && type!=1117 && type!=208 && type!=1110 && type!=1112 && type!=1116) continue;
         auto props=detail::numeric_properties(bytes,b);
+        if (type==1110) {
+            auto t=detail::read_quad(bytes,map,i);
+            Press press{t.x+t.ox,t.x+t.ox+t.width,t.y+t.oy+t.height,detail::signed_offset(props.at(105)),
+                        int(props.at(106))/10,int(props.at(109))/10,int(props.at(107))/10,int(props.at(110))/10};
+            if (props.at(104)!=0 || press.travel<=0 || press.fall<=0 || press.rise<=0 ||
+                press.hold<0 || press.offset<0 || t.angle!=0)
+                throw std::runtime_error("invalid or unsupported moving press");
+            platforms.presses.emplace(i,press);
+            continue;
+        }
         auto& item=platforms.items.emplace_back();
         item.tile=detail::read_quad(bytes,map,i);
         item.origin={item.tile.x,item.tile.y};
         item.width=item.tile.width;
-        if (type==1101) {
+        if (type==1112 || type==1116) {
+            item.kind=type==1112 ? Platform::barrel : Platform::crate;
+            item.period=1;
+            if (item.tile.angle!=0 || item.width<1 || item.tile.height<1)
+                throw std::runtime_error("invalid or unsupported box or barrel");
+            // The perspective art extends past the square face on closely packed boxes.
+            if (item.kind==Platform::crate) item.width=std::min(item.width,item.tile.height);
+        } else if (type==1101) {
             item.kind=Platform::lift;
             item.travel={detail::signed_offset(props.at(54)),detail::signed_offset(props.at(55))};
             item.stretch=detail::signed_offset(props.at(62));
@@ -53,12 +123,21 @@ Platforms read_platforms(const Bytes& bytes,const Map& map,std::vector<Segment>&
     return platforms;
 }
 
-void Platforms::advance(PlatformPlayer& p, std::vector<Segment>& lines, std::uint64_t tick) {
+bool Platforms::advance(PlatformPlayer& p, std::vector<Segment>& lines, std::uint64_t tick, Controls& input) {
+    debris.step();
     for (unsigned i=0;i<items.size();++i) {
         auto& item=items[i];
+        if (item.broken()) continue;
         auto& t=item.tile;
         Point before{t.x,t.y};
-        if (item.kind==Platform::lift) {
+        if (item.kind==Platform::barrel) {
+            bool moving=std::abs(item.velocity.x)>1;
+            roll(item,p,input,rider==int(i),lines);
+            if (moving && std::abs(t.x-before.x)<.001f) {
+                shatter(item,debris);
+                continue;
+            }
+        } else if (item.kind==Platform::lift) {
             int half=item.pause+item.period;
             int time=int((tick+item.offset)%(2*half));
             float u=std::clamp(float(time%half-item.pause)/item.period,0.f,1.f);
@@ -89,22 +168,38 @@ void Platforms::advance(PlatformPlayer& p, std::vector<Segment>& lines, std::uin
             lines.insert(lines.end(),item.surfaces.begin(),item.surfaces.end());
             continue;
         }
-        const auto& t=item.tile;
-        float left=t.x+t.ox;
+        float left=item.left(), right=item.right();
+        if (item.kind==Platform::crate || item.kind==Platform::barrel) {
+            if (p.position.x+p.body.x>right+64 || p.position.x+p.body.x+p.body.w<left-64) continue;
+            sides(lines,p,left,right,item.top(),item.top()+item.tile.height);
+        }
         // Down drops through ledges, not through a trampoline or falling platform onto empty space.
-        lines.push_back({left,item.top(),left+t.width,item.top(),t.width,item.kind==Platform::lift ? 2u : 8u});
+        lines.push_back({left,item.top(),right,item.top(),right-left,item.kind==Platform::lift ? 2u : 8u});
     }
     rider=-1;
+    bool crushed=false;
+    for (const auto& [id,press]:presses) {
+        float bottom=press.base+press.extension(tick+1);
+        float x=p.position.x+p.body.x, y=p.position.y+p.body.y;
+        if (y>bottom+64 || y+p.body.h<=press.base || x>=press.right+64 || x+p.body.w<=press.left-64) continue;
+        sides(lines,p,press.left,press.right,press.base,bottom);
+        if (y>=bottom-.002f) lines.push_back({press.right,bottom,press.left,bottom,press.right-press.left,3});
+        else if (x<press.right && x+p.body.w>press.left && bottom>press.base+press.extension(tick))
+            crushed=true;
+    }
+    return crushed;
 }
 
-void Platforms::land(PlatformPlayer& hero,float previous_y) {
-    if (hero.dying || hero.winning || hero.swimming || hero.grip>=0) return;
+std::optional<Point> Platforms::land(PlatformPlayer& hero,float previous_y) {
+    if (hero.dying || hero.winning || hero.swimming || hero.grip>=0) return {};
     float x=hero.position.x+hero.body.x, feet=hero.position.y+hero.body.y+hero.body.h;
+    Platform* box=nullptr;
+    float closest=0;
     for (unsigned i=0;i<items.size();++i) {
         auto& item=items[i];
         if (item.broken()) continue;
-        float left=item.tile.x+item.tile.ox;
-        if (x>=left+item.tile.width || x+hero.body.w<=left) continue;
+        float left=item.left();
+        if (x>=item.right() || x+hero.body.w<=left) continue;
         if (item.kind==Platform::fragile) {
             for (const auto& s:item.surfaces) {
                 if (s.y1!=s.y2) continue;
@@ -115,6 +210,14 @@ void Platforms::land(PlatformPlayer& hero,float previous_y) {
             continue;
         }
         if (!hero.grounded || std::abs(feet-item.top())>0.01f) continue;
+        if (item.kind==Platform::crate) {
+            float distance=std::abs(x+hero.body.w/2.f-left-item.width/2);
+            if (previous_y<hero.position.y && (!box || distance<closest)) {
+                box=&item;
+                closest=distance;
+            }
+            continue;
+        }
         if (item.kind==Platform::spring || item.kind==Platform::single_use) {
             bounce_player(hero,-item.impulse.y,item.period);
             hero.velocity.x+=item.impulse.x;
@@ -126,6 +229,12 @@ void Platforms::land(PlatformPlayer& hero,float previous_y) {
         }
         break;
     }
+    if (box) {
+        shatter(*box,debris);
+        bounce_player(hero,1.6f,16);
+        return Point{box->left()+box->width/2,box->top()+box->tile.height/2};
+    }
+    return {};
 }
 
 void Platforms::draw(Image& out,Rect view,const LoadSprite& load) const {
@@ -141,5 +250,6 @@ void Platforms::draw(Image& out,Rect view,const LoadSprite& load) const {
         if (item.kind==Platform::fragile && item.timer)
             draw_player_frame(out,view,{t.x+t.ox,t.y+t.oy},load("objects/crack/crack"),9,item.timer*3-1,0,0,false);
     }
+    debris.draw(out,view,load);
 }
 }

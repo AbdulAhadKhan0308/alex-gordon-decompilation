@@ -23,11 +23,11 @@ struct Definition {
 };
 
 // Sprite-backed classes drawn as quads: 200 static, 201 water, 202 reflection, 203 waterline,
-// 204 swaying decor, 213 cloud and 1127 water caustics. The exit door (1105) and its flagstick (1106)
-// are kept in their layer slot so the level-exit actor can draw them in the original order.
+// 204 swaying decor, 213 cloud and 1127 water caustics. Doors, flags and moving presses keep
+// their layer slots so the surrounding terrain can mask the moving parts.
 bool is_scenery_type(unsigned type) {
     return type==200 || type==201 || type==202 || type==203 || type==204 || type==213 || type==1127 ||
-           type==1105 || type==1106;
+           type==1105 || type==1106 || type==1110;
 }
 
 // MSVC rand(): the game seeds it elsewhere, so phases will not match a particular Windows run.

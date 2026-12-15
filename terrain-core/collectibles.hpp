@@ -15,7 +15,8 @@ struct Collectible {
     enum Kind { coin, treasure, extra_life, heart, star, freeze, sleep, lava_boots, ice_boots } kind{coin};
     unsigned star_bit{};        // Zero for coins, or 1 << slot (MAP property 157).
     bool collected{};
-    bool loose{};               // Dropped by a defeated enemy: falls and is not part of the placed tally.
+    bool loose{};               // Enemy and crate drops do not count toward the placed tally.
+    bool settled{};
     float vx{}, vy{};
     int age{};
 };

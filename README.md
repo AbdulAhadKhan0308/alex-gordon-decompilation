@@ -113,6 +113,8 @@ The app needs Android 8.0+ and an `arm64-v8a` phone or `x86_64` emulator.
    **Left/Right**, and jump off. Use **Down** to release a horizontal rope.
    Use **Down** to drop through one-way ledges. Jump repeatedly inside a
    narrow shaft to climb, or on weak tiles to break through.
+   Jump on boxes to break them, push a barrel into enemies or jump onto it
+   and steer to ride. Wait for a press to lift before running underneath.
    Touch a sleeping Lucky to wake him and
    set your checkpoint. Land on a turtle to stun it and scatter coins; touching
    one from the side costs a heart. With no hearts left Alex loses a life and
@@ -365,6 +367,12 @@ contact commit `0x414540`
   Fragile and falling floors take their collision surfaces with them instead of
   leaving invisible ground. Motion curves and breaking after three impacts
   are approximations; the springs on 1-3 and lifts on 1-4 are visible in the recording.
+  Type 1116 containers block walking, break on landing and scatter loose
+  prizes. Type 1112 barrels roll along collision lines, carry passengers
+  and stun ground enemies. Type 1110 presses slide behind the terrain and
+  obstruct the passage while lowered. Rebound, loot distribution, rolling
+  speeds and press damage are estimates informed by the supplied recording
+  at 28:18, 34:56-35:27 and 46:17-46:24, not verified Windows formulas.
 - [Collectibles](terrain-core/collectibles.cpp): the first `coins` layer contains 148 small
   coins, 29 big coins and three level stars. Type 1103's property 75 selects
   the bonus descriptor. Subtype 18 uses `[lucky_star]` (`0x41038B`); property
@@ -405,7 +413,8 @@ contact commit `0x414540`
   and its own idle random sequence. **Respawn** is a port shortcut that costs no
   life. [PlaySave](android/src/main/java/org/alexgordon/terrain/PlaySave.java)
   saves the stage, awake markers, inventory, placed pickups, defeated enemies,
-  discovered secrets, broken tiles, elapsed time and completion status.
+  discovered secrets, broken tiles and boxes, elapsed time and completion status.
+  Barrels return to their starting positions on respawn.
   Loose drops, temporary bonuses and active animations are not saved.
 - [Scenery](terrain-core/scenery.cpp): Play draws every sprite layer of the map
   in its original order, not just the two terrain layers: sky and underwater
@@ -490,7 +499,7 @@ contact commit `0x414540`
 - On the tested installation 5-8 refers to a missing `design6/decor/cactus_4`.
   Android logs and skips absent static foreground decorations only. A missing
   sprite also used by terrain, actors or another layer is still a load error.
-- The original menus, sound, rolling barrels, crushers, aimed catapults and
+- The original menus, sound, aimed catapults and
   some enemy attacks and effects remain incomplete. A successful route is not
   proof of matching difficulty, all pickups or all possible interactions.
 

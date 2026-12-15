@@ -246,7 +246,7 @@ void draw_animated(Image& out, Rect camera, const SceneryGroup& g, const Scenery
     const auto& t=q.tile;
     double cx=camera.x+camera.w/2.0, cy=camera.y+camera.h/2.0;
     switch (q.type) {
-        case 1105: case 1106:
+        case 1105: case 1106: case 1110:
             if (actor) actor(out,v,q);
             else draw_tiles(out,v,{t},load);
             break;

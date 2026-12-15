@@ -140,6 +140,68 @@ void platforms() {
     check(g.hero.position.y>40 && !g.hero.grounded,"a broken tile must not retain an invisible floor");
 }
 
+void devices() {
+    Game start;
+    start.lines={{-1000,0,1000,0,2000,3}};
+    start.hero=hero_at({-120,0});
+    auto& box=start.platforms.items.emplace_back();
+    box.kind=Platform::crate;
+    box.tile.ox=-32;
+    box.tile.y=-64;
+    box.tile.width=box.width=box.tile.height=64;
+    box.period=1;
+    start.loot.drop_styles.resize(4);
+    Game g=start;
+    for (int i=0;i<50;++i) step_game(g,{1});
+    check(g.hero.position.x==-52 && g.loot.items.empty(),"walking into a crate must not open it");
+    step_game(g,{1,0,true});
+    for (int i=0;i<30;++i) step_game(g,{1});
+    for (int i=0;i<100 && g.loot.items.empty();++i) step_game(g,{});
+    check(!g.loot.items.empty() && g.platforms.items[0].broken() && g.hero.velocity.y<0,
+          "a downward impact must break the box, scatter prizes and rebound");
+    auto saved=save_progress(start,g);
+    restore_progress(start,g,saved);
+    for (int i=0;i<100;++i) step_game(g,{1});
+    check(g.hero.position.x>0 && g.loot.items.empty() && g.loot.treasure==0,
+          "a saved broken box must not block the path, drop again or count toward map treasure");
+    saved[0]=2;
+    saved.pop_back();
+    restore_progress(start,g,saved);
+    check(!g.platforms.items[0].broken(),"older checkpoints have no crate flags");
+
+    g=start;
+    auto& barrel=g.platforms.items[0];
+    barrel.kind=Platform::barrel;
+    barrel.tile.ox=barrel.tile.oy=-48;
+    barrel.tile.y=-48;
+    barrel.origin={0,-48};
+    barrel.tile.width=barrel.width=barrel.tile.height=96;
+    g.hero=hero_at({0,-96});
+    g.enemies=synthetic();
+    g.enemies.list={turtle(100,100,200,1)};
+    step_game(g,{});
+    for (int i=0;i<30;++i) step_game(g,{1});
+    check(g.platforms.rider==0 && g.hero.position.x==barrel.tile.x && barrel.tile.x>100 &&
+          barrel.tile.angle!=0 && g.enemies.list[0].state==16 && g.health==4,
+          "rolling must carry a rider and knock down ground enemies");
+    step_game(g,{1,0,true});
+    check(g.platforms.rider==-1 && g.hero.position.y<-96,"the rider must be able to jump clear");
+    respawn_at_checkpoint(g);
+    check(barrel.tile.x==0 && barrel.velocity.x==0,"respawn must put a rolled barrel back");
+
+    g=start;
+    g.platforms.items.clear();
+    g.platforms.presses.emplace(1,Press{100,200,-205,200,50,40,200,0});
+    g.hero=hero_at({150,0});
+    for (int i=0;i<50;++i) step_game(g,{});
+    check(g.health==3,"a closing press must hurt a trapped player");
+    g.hero=hero_at({50,0});
+    for (int i=0;i<100;++i) step_game(g,{1});
+    check(g.hero.position.x==80,"cannot walk through a lowered press");
+    for (int i=0;i<125;++i) step_game(g,{1});
+    check(g.hero.position.x>200 && g.health==3,"wait for the press to rise and run under it");
+}
+
 void shake() {
     // 200 steps at 2 px, enveloped by sin(left/total): at most 2*sin(1) px, back to rest at the end.
     FollowCamera cam;
@@ -320,6 +382,7 @@ int main(int argc,char** argv) {
         shake();
         swimming();
         platforms();
+        devices();
         if (argc==2) installed(argv[1]);
         else if (argc!=1) throw std::runtime_error("usage: actors_test [GAME_DATA_DIRECTORY]");
         std::cout<<"Turtle patrol, stomp, side hit, coin drop and level exit checks passed\n";
