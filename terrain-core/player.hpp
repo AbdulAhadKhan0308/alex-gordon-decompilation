@@ -13,7 +13,7 @@ struct StandingPlayer {
 };
 
 enum class Action { stand, run, rise, fall, hurt, die, win, swim, swim_boost, swim_idle_in, swim_idle,
-                    vertical, horizontal, slide, ladder, tunnel, somersault, count };
+                    vertical, horizontal, slide, ladder, tunnel, somersault, walk, count };
 struct Controls {
     int x{}, y{};  // -1/0/1 per axis; down is positive
     bool jump{}, boost{};
@@ -45,7 +45,9 @@ struct PlatformPlayer {
     bool ice_boots=false;
     bool grounded=true, face_left=false;
     int boost_ticks=0, boost_total=0;     // stomp rebound thrust (0x41bed0)
-    float boost_power=0;
+    float boost_power=0, boost_x=0;
+    int rotator=-1;
+    bool sneaking=false;
     int invulnerable=0, blink=0, hurt_ticks=0;
     bool dying=false, winning=false, cheering=false, finished=false;
     static constexpr int full_air=4000;

@@ -7,6 +7,7 @@
 #include "exit.hpp"
 #include "platforms.hpp"
 #include "scenery.hpp"
+#include "traps.hpp"
 
 #include <cstdint>
 
@@ -39,6 +40,7 @@ struct Game {
     Water water;
     std::vector<Climb> climbs;
     Platforms platforms;
+    Traps traps;
     LevelCollectibles loot;
     Checkpoints checkpoints;
     Scenery scenery;

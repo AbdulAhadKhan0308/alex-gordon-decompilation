@@ -64,6 +64,10 @@ Platforms read_platforms(const Bytes& bytes,const Map& map,std::vector<Segment>&
     for (unsigned i=0;i<map.instances.size();++i) {
         auto b=map.instances[i];
         auto type=map.definitions[b.tag].tag;
+        if (type==209) {
+            platforms.rotator_backs.push_back(detail::read_quad(bytes,map,i));
+            continue;
+        }
         if (type!=1101 && type!=1102 && type!=1117 && type!=208 && type!=1110 && type!=1112 && type!=1116) continue;
         auto props=detail::numeric_properties(bytes,b);
         if (type==1110) {
@@ -98,6 +102,10 @@ Platforms read_platforms(const Bytes& bytes,const Map& map,std::vector<Segment>&
                 throw std::runtime_error("invalid lift dimensions or timing");
         } else if (type==1102) {
             item.kind=item.tile.sprite=="objects/other/jumppad0" ? Platform::single_use : Platform::spring;
+            if (props.at(70)==14) {
+                item.kind=Platform::rotator;
+                item.rotation_speed=detail::signed_offset(props.at(136));
+            }
             item.impulse={detail::signed_offset(props.at(67))/100,detail::signed_offset(props.at(68))/100};
             item.thrust=-detail::signed_offset(props.at(103))/100;
             item.period=int(props.at(69))/10;
@@ -120,6 +128,14 @@ Platforms read_platforms(const Bytes& bytes,const Map& map,std::vector<Segment>&
         }
         if (item.period<1) throw std::runtime_error("invalid platform period");
     }
+    for (auto& t:platforms.items) if (t.kind==Platform::rotator) {
+        auto& backs=platforms.rotator_backs;
+        auto back=std::find_if(backs.begin(),backs.end(),[&](const Tile& b) {
+            return b.x==t.tile.x && b.y==t.tile.y;
+        });
+        if (back==backs.end() || t.rotation_speed==0) throw std::runtime_error("invalid rotating jump pad");
+        t.offset=int(back-backs.begin());
+    }
     return platforms;
 }
 
@@ -130,7 +146,21 @@ bool Platforms::advance(PlatformPlayer& p, std::vector<Segment>& lines, std::uin
         if (item.broken()) continue;
         auto& t=item.tile;
         Point before{t.x,t.y};
-        if (item.kind==Platform::barrel) {
+        if (item.kind==Platform::rotator) {
+            t.angle=std::fmod((tick+1)*double(item.rotation_speed)/100,360.);
+            rotator_backs.at(item.offset).angle=t.angle;
+            if (p.rotator==int(i) && input.jump && !p.dying && !p.winning) {
+                float radians=t.angle*3.14159265f/180;
+                float x=-std::sin(radians),y=std::cos(radians);
+                p.rotator=-1;
+                p.release_ticks=20;
+                bounce_player(p,0,item.period);
+                p.velocity={-item.impulse.y*x,item.impulse.y*y};
+                p.boost_x=item.thrust*x;
+                p.boost_power=item.thrust*y;
+                input.jump=false;
+            }
+        } else if (item.kind==Platform::barrel) {
             bool moving=std::abs(item.velocity.x)>1;
             roll(item,p,input,rider==int(i),lines);
             if (moving && std::abs(t.x-before.x)<.001f) {
@@ -163,7 +193,7 @@ bool Platforms::advance(PlatformPlayer& p, std::vector<Segment>& lines, std::uin
         }
     }
     for (const auto& item:items) {
-        if (item.broken()) continue;
+        if (item.broken() || item.kind==Platform::rotator) continue;
         if (item.kind==Platform::fragile) {
             lines.insert(lines.end(),item.surfaces.begin(),item.surfaces.end());
             continue;
@@ -191,7 +221,7 @@ bool Platforms::advance(PlatformPlayer& p, std::vector<Segment>& lines, std::uin
 }
 
 std::optional<Point> Platforms::land(PlatformPlayer& hero,float previous_y) {
-    if (hero.dying || hero.winning || hero.swimming || hero.grip>=0) return {};
+    if (hero.dying || hero.winning || hero.swimming || hero.grip>=0 || hero.rotator>=0) return {};
     float x=hero.position.x+hero.body.x, feet=hero.position.y+hero.body.y+hero.body.h;
     Platform* box=nullptr;
     float closest=0;
@@ -200,6 +230,19 @@ std::optional<Point> Platforms::land(PlatformPlayer& hero,float previous_y) {
         if (item.broken()) continue;
         float left=item.left();
         if (x>=item.right() || x+hero.body.w<=left) continue;
+        if (item.kind==Platform::rotator) {
+            if (!hero.release_ticks && feet>item.top() && feet-hero.body.h<item.top()+item.tile.height) {
+                hero.position={item.tile.x,item.tile.y-hero.body.y-hero.body.h*.5f};
+                hero.velocity={};
+                hero.jump_ticks=hero.boost_ticks=0;
+                hero.grounded=hero.air_jump=hero.rolling=false;
+                hero.rotator=int(i);
+                hero.action=Action::stand;
+                hero.phase=0;
+                return {};
+            }
+            continue;
+        }
         if (item.kind==Platform::fragile) {
             for (const auto& s:item.surfaces) {
                 if (s.y1!=s.y2) continue;
@@ -238,9 +281,10 @@ std::optional<Point> Platforms::land(PlatformPlayer& hero,float previous_y) {
 }
 
 void Platforms::draw(Image& out,Rect view,const LoadSprite& load) const {
+    draw_tiles(out,view,rotator_backs,load);
     for (const auto& item:items) {
         const auto& t=item.tile;
-        if (item.broken()) continue;
+        if (item.broken() || item.kind==Platform::rotator) continue;
         if (t.x+t.ox>view.x+view.w || t.x+t.ox+t.width<view.x ||
             item.top()>view.y+view.h || item.top()+t.height<view.y) continue;
         Shift compression{};
@@ -251,5 +295,10 @@ void Platforms::draw(Image& out,Rect view,const LoadSprite& load) const {
             draw_player_frame(out,view,{t.x+t.ox,t.y+t.oy},load("objects/crack/crack"),9,item.timer*3-1,0,0,false);
     }
     debris.draw(out,view,load);
+}
+
+void Platforms::draw_rotators(Image& out,Rect view,const LoadSprite& load) const {
+    for (const auto& item:items) if (item.kind==Platform::rotator)
+        draw_tiles(out,view,{item.tile},load);
 }
 }

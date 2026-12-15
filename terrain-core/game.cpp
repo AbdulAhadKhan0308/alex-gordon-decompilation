@@ -19,7 +19,7 @@ const std::array<std::string,SoundCues::count> SoundCues::files{
 namespace {
 constexpr int full_health=4;
 constexpr int enemy_effect_time=1000, boots_time=2000;
-constexpr int save_version=4;
+constexpr int save_version=5;
 // Port choice: the pause between the end of [die] and the respawn is not traced.
 constexpr int respawn_delay=50;
 
@@ -155,6 +155,7 @@ Game open_game(const Bytes& bytes, const Map& map, std::vector<Segment> lines, c
     g.exit=read_exit(bytes,map,load("objects/entrance/entrance.ini"));
     g.climbs=read_climbs(bytes,map,g.lines);
     g.platforms=read_platforms(bytes,map,g.lines);
+    g.traps=read_traps(bytes,map);
     read_zones(g,bytes,map,load);
     auto layers=read_scenery_layers(bytes,map);
     // A horizontal waterline spans the whole level, not just the 800-pixel scenery quad.
@@ -177,12 +178,14 @@ Game open_game(const Bytes& bytes, const Map& map, std::vector<Segment> lines, c
 std::vector<std::string> game_sprite_keys(const Game& g) {
     std::vector<std::string> keys;
     for (unsigned i=0;i<g.hero.animations.size();++i) {
+        if (i==unsigned(Action::walk) && !g.enemies.configs.count(Species::dog)) continue;
         if (i>=unsigned(Action::vertical) && i<=unsigned(Action::tunnel) &&
             std::none_of(g.climbs.begin(),g.climbs.end(),[i](const Climb& c) { return unsigned(c.pose)==i; })) continue;
         if (i>=unsigned(Action::swim) && i<unsigned(Action::vertical) && !g.water.surface && !g.water.submerged) continue;
         keys.push_back(g.hero.animations[i].sprite);
     }
     for (const auto& c:g.climbs) for (const auto& t:c.pieces) keys.push_back(t.sprite);
+    for (const auto& t:g.platforms.rotator_backs) keys.push_back(t.sprite);
     for (const auto& platform:g.platforms.items) {
         keys.push_back(platform.tile.sprite);
         if (platform.kind==Platform::fragile) keys.push_back("objects/crack/crack");
@@ -195,6 +198,7 @@ std::vector<std::string> game_sprite_keys(const Game& g) {
         keys.push_back(g.guide_talk.sprite);
     }
     for (const auto& hazard:g.hazards) keys.push_back(hazard.sprite);
+    for (const auto& trap:g.traps.sources) keys.push_back(trap.tile.sprite);
     for (const auto& c : g.loot.items) keys.push_back(c.sprite);
     for (const auto& c : g.loot.drop_styles) keys.push_back(c.sprite);
     if (!g.checkpoints.markers.empty())
@@ -227,12 +231,15 @@ SoundCues step_game(Game& g, Controls input) {
         return cues;
     }
     auto fixed=g.lines.size();
+    int seated=p.rotator;
     bool crushed=g.platforms.advance(p,g.lines,g.ticks,input);
+    if (seated>=0 && p.rotator<0) cues.add(SoundCues::pad);
     float previous_y=p.position.y;
     int air=p.air, health=g.health, grip=p.grip, jumping=p.jump_ticks;
     bool wet=p.swimming, grounded=p.grounded;
     auto pose=p.action;
     p.ice_boots=g.ice_ticks>0;
+    p.sneaking=input.boost && p.grounded && !input.jump && !p.swimming && g.enemies.configs.count(Species::dog);
     step_player(p,g.lines,input,g.water,g.climbs);
     if (input.jump && p.jump_ticks>0 && p.jump_ticks>=jumping)
         cues.add(p.rolling ? SoundCues::double_jump : SoundCues::jump);
@@ -260,7 +267,8 @@ SoundCues step_game(Game& g, Controls input) {
     if (!g.freeze_ticks && !g.sleep_ticks) step_enemies(g.enemies,g.lines,p);
     for (const auto& t:g.platforms.items)
         if (t.kind==Platform::barrel && !t.broken() && std::abs(t.velocity.x)>1)
-            roll_over_enemies(g.enemies,box_of(t.tile));
+            knock_down_enemies(g.enemies,box_of(t.tile));
+    if (g.traps.step(p,g.enemies,g.lines) && --g.health<=0) p.dying=true;
     auto hit=g.sleep_ticks ? EnemyContact{} : touch_enemies(g.enemies,p,input.boost && (input.x || input.y));
     if (hit.drops) {
         cues.add(SoundCues::stomp);
@@ -339,7 +347,10 @@ void restore_progress(Game& start, Game& game, const std::vector<int>& saved) {
     const auto count=start.checkpoints.markers.size();
     if (saved.empty() || saved[0]<1 || saved[0]>save_version) throw std::runtime_error("unsupported level save version");
     const std::size_t flags=saved[0]>=4 ? 13 : 9;
-    std::size_t expected=flags+count+start.loot.items.size()+start.enemies.list.size();
+    // Crossing actors were added after the earlier enemy flags. Don't read secret flags as enemies.
+    auto has_flag=[&](const Enemy& e) { return saved[0]>=5 || e.kind<=Species::mine; };
+    std::size_t expected=flags+count+start.loot.items.size();
+    for (const auto& enemy:start.enemies.list) if (has_flag(enemy)) ++expected;
     if (saved[0]>=2) expected+=start.goal.secrets.size();
     for (const auto& t:start.platforms.items) if (t.persistent(saved[0])) ++expected;
     if (saved.size()!=expected ||
@@ -374,7 +385,7 @@ void restore_progress(Game& start, Game& game, const std::vector<int>& saved) {
         if (item.kind==Collectible::coin) ++game.loot.coins;
         if (item.kind==Collectible::coin || item.kind==Collectible::treasure) ++game.loot.treasure;
     }
-    for (auto& enemy:game.enemies.list) if (*flag++) enemy.active=false;
+    for (auto& enemy:game.enemies.list) if (has_flag(enemy) && *flag++) enemy.active=false;
     if (saved[0]>=2) {
         for (auto& zone:game.goal.secrets) if (*flag++) {
             zone.found=true;
@@ -436,12 +447,28 @@ void draw_game(Image& img, Rect view, Game& g, const LoadSprite& load) {
         draw_player_frame(img,view,m.anchor,load(a.sprite),a.frames,m.phase/1024,a.offset_x,a.offset_y,false);
     }
     draw_enemies(img,view,g.enemies,lookup);
+    g.traps.draw(img,view,load);
     const auto& p=g.hero;
     if (p.visible() || p.dying) {
         const auto& a=p.clip();
         const auto& strip=load(a.sprite);
         int ox=p.face_left ? 2*p.body.x+p.body.w-strip.w-a.offset_x : a.offset_x;
-        if (p.action==Action::somersault && a.frames==1) {
+        if (p.rotator>=0) {
+            const auto& carrier=g.platforms.items.at(p.rotator).tile;
+            int height=strip.h/a.frames;
+            if (height<=0 || strip.h%a.frames) throw std::runtime_error("invalid seated animation strip");
+            thread_local Image frame(1,1);
+            frame.w=strip.w;
+            frame.h=height;
+            frame.pixels.assign(strip.pixels.begin(),strip.pixels.begin()+std::size_t(strip.w)*height);
+            Tile seat{};
+            seat.x=carrier.x; seat.y=carrier.y;
+            seat.width=float(strip.w); seat.height=float(height);
+            seat.ox=float(ox); seat.oy=a.offset_y-p.body.y-p.body.h*.5f;
+            seat.angle=carrier.angle; seat.flip_x=p.face_left;
+            seat.diffuse.fill({255,255,255,255});
+            draw_shaped(img,view,seat,frame,{},0);
+        } else if (p.action==Action::somersault && a.frames==1) {
             Tile turn{};
             turn.x=p.position.x+ox+strip.w*.5f;
             turn.y=p.position.y+a.offset_y+strip.h*.5f;
@@ -454,6 +481,7 @@ void draw_game(Image& img, Rect view, Game& g, const LoadSprite& load) {
         } else draw_player_frame(img,view,p.position,strip,a.frames,std::min(p.phase/1024,a.frames-1),ox,a.offset_y,
                                  p.face_left,hero_opacity(g.exit));
     }
+    g.platforms.draw_rotators(img,view,load);
     draw_collectibles(img,view,g.loot,lookup,g.ticks);
     draw_scenery(img,view,g.scenery.front,load,{},actor);
 }

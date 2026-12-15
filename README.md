@@ -116,6 +116,8 @@ The app needs Android 8.0+ and an `arm64-v8a` phone or `x86_64` emulator.
    narrow shaft to climb, or on weak tiles to break through.
    Jump on boxes to break them, push a barrel into enemies or jump onto it
    and steer to ride. Wait for a press to lift before running underneath.
+   Jump into a rotating barrel, then tap **Jump** when it points in the
+   direction you want to go. Hold **Boost** on land to tiptoe past sleeping guards.
    Touch a sleeping Lucky to wake him and
    set your checkpoint. Land on a turtle to stun it and scatter coins; touching
    one from the side costs a heart. With no hearts left Alex loses a life and
@@ -381,6 +383,15 @@ contact commit `0x414540`
   obstruct the passage while lowered. Rebound, loot distribution, rolling
   speeds and press damage are estimates informed by the supplied recording
   at 28:18, 34:56-35:27 and 46:17-46:24, not verified Windows formulas.
+  Rotating barrels pair the type 209 rear with the colocated type 1102
+  front (variant 14). The player turns with both pieces until the next
+  jump, as in the recording around 3:31:50. The rotation rate comes from
+  property 136; the launch trajectory is approximate.
+- [Moving hazards](terrain-core/traps.cpp): type 1111 stones roll along WRF
+  floors. Type 1113 covers falling cones, stalactites, icicles, timed drips
+  and repeating obstacles. Landed cones can be kicked into ground enemies.
+  The warning and recharge behavior uses MAP timing fields; contact bounds
+  and trajectories are estimates based on the recording and local placements.
 - [Collectibles](terrain-core/collectibles.cpp): the first `coins` layer contains 148 small
   coins, 29 big coins and three level stars. Type 1103's property 75 selects
   the bonus descriptor. Subtype 18 uses `[lucky_star]` (`0x41038B`); property
@@ -472,7 +483,9 @@ contact commit `0x414540`
   up with a particular Windows run.
 - [Enemies](terrain-core/enemies.cpp): read the local descriptor for each enemy
   kind present. Walking enemies share patrol, contact and drop handling; fish,
-  sharks, birds and mines follow the placed paths. Specialized attacks and
+  sharks, birds and mines follow the placed paths. Quiet walking keeps sleeping
+  dogs asleep. Crossing actors (1122) use separate bird and fish descriptors;
+  a carrying bird releases its load above the player. Specialized attacks and
   exact path timing are incomplete. For turtles (1107, `cWarrior` kind 7, `turtle.ini`):
   each idles 2 s (MAP 140) with a random idle clip, then walks at up to 0.7 units/tick
   to the far end of its MAP 54 range, turning early at walls and ledges. The art
@@ -519,7 +532,7 @@ contact commit `0x414540`
 - On the tested installation 5-8 refers to a missing `design6/decor/cactus_4`.
   Android logs and skips absent static foreground decorations only. A missing
   sprite also used by terrain, actors or another layer is still a load error.
-- The original menus, aimed catapults and
+- The original menus, progression outside the numbered stages and
   some enemy attacks and effects remain incomplete. A successful route is not
   proof of matching difficulty, all pickups or all possible interactions.
 

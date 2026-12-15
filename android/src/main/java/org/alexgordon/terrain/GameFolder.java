@@ -251,6 +251,8 @@ final class GameFolder {
         hints.put("tu_horizont_rope","Use Left and Right to move across a rope.");
         hints.put("tu_horizont_rope1","Press Down to drop from the rope, or Jump to leap from it.");
         hints.put("tu_doublejump","Press Jump a second time in the air for extra height.");
+        hints.put("tu_rotate","Jump into a rotating barrel. Press Jump again when it points the way you want to go.");
+        hints.put("tu_dog","Hold Boost on the ground to tiptoe past a sleeping guard.");
         for (int i=0;i<ids.length;i++) {
             messages[i]=hints.get(ids[i]);
             if (messages[i]==null) throw new IOException("Missing hint: "+ids[i]);

@@ -50,10 +50,11 @@ void stun(Enemy& t) {
 EnemyConfig config(Species kind,const LoadData& load) {
     static const char* names[]={"dog/dog","panda/panda","hiena/hiena","archer/archer","hippo/hippo",
         "beaver/beaver","hedgehog/hedgehog","turtle/turtle","bars/bars","fish/fish","shark/shark","fly_bird/fly_bird",
-        "fish/jump_fish","fly_bird/kamikaze","mine/mine"};
+        "fish/jump_fish","fly_bird/kamikaze","mine/mine","ride_bomb/ride_bomb","ride_bomb/ride_bird","fish/ride_fish"};
     const auto* name=names[unsigned(kind)];
     detail::AnimationIni ini(load(std::string("objects/")+name+".ini"),name,
-        {"default","sleep","idle","idle0","idle1","idle2","idle3","move","run","swim","param","damage","drop_item"});
+        {"default","sleep","idle","idle0","idle1","idle2","idle3","move","run","swim",
+         "fly_empty","fly_bomb","param","damage","drop_item"});
     EnemyConfig c;
     const char* bounds=kind==Species::mine ? "idle" : "default";
     c.body={ini.integer("bbx",bounds),ini.integer("bby",bounds),
@@ -80,6 +81,15 @@ EnemyConfig config(Species kind,const LoadData& load) {
             c.run_speed=real(ini,"max_run_velocity","param");
             c.run_damp=real(ini,"run_damp","param");
         }
+    } else if (kind>Species::mine) {
+        c.move=clip(ini,"fly_empty");
+        c.max_velocity=real(ini,"start_velocity","param");
+        c.accel=real(ini,"start_accel","param");
+        c.damp=real(ini,"idle_damp","param");
+        if (kind==Species::carrier) {
+            c.loaded=clip(ini,"fly_bomb");
+            c.cargo=sprite_key(ini.value("bomb","param"));
+        }
     } else {
         c.move=clip(ini,"swim");
         c.max_velocity=real(ini,"max_velocity_x","param");
@@ -96,8 +106,38 @@ EnemyConfig config(Species kind,const LoadData& load) {
 }
 
 const Animation& current(const Enemy& t,const EnemyConfig& c) {
+    if (t.kind==Species::carrier && !t.reload) return c.loaded;
     if (t.chasing && !c.run.sprite.empty()) return c.run;
     return t.state==4 ? c.move : c.idle[t.clip];
+}
+
+void fly_past(Enemy& t,const EnemyConfig& c,const PlatformPlayer& hero,const std::vector<Segment>& lines) {
+    if (t.fall_ticks) {
+        Point fall{0,std::min(12.f,.25f*t.fall_ticks)};
+        if (move_body(t.drop,fall,{-12,-12,24,24},lines) || ++t.fall_ticks>120)
+            t.fall_ticks=0;
+    }
+    if (t.reload) --t.reload;
+    t.timer=(t.timer+10)%t.idle_time;
+    t.position.y=t.origin.y+t.excursion.y*std::sin(6.2831853f*t.timer/t.idle_time);
+    if (!t.chasing && std::abs(t.position.x-hero.position.x)<350 && std::abs(t.position.y-hero.position.y)<390) {
+        t.chasing=true;
+        t.facing=t.position.x>hero.position.x ? -1 : 1;
+    }
+    if (t.chasing) {
+        t.velocity.x=std::min(c.max_velocity,t.velocity.x*c.damp+c.accel);
+        t.position.x+=t.velocity.x*t.facing;
+        if ((t.position.x-t.origin.x)*t.facing>510) {
+            t.facing=-t.facing;
+            t.velocity.x=0;
+        }
+    }
+    if (t.kind==Species::carrier && !t.reload && !t.fall_ticks && std::abs(t.position.x-hero.position.x)<30 &&
+        hero.position.y>t.position.y && hero.position.y<t.position.y+400) {
+        t.drop=t.position;
+        t.fall_ticks=1;
+        t.reload=t.first_idle;
+    }
 }
 
 void drift(Enemy& t,const EnemyConfig& c,const PlatformPlayer& hero) {
@@ -122,7 +162,7 @@ void drift(Enemy& t,const EnemyConfig& c,const PlatformPlayer& hero) {
 
 Enemies read_enemies(const Bytes& bytes,const Map& map,const LoadData& load) {
     Enemies all;
-    for (auto type:{1107u,1119u,1124u})
+    for (auto type:{1107u,1119u,1124u,1122u})
     detail::visit_layer_type(bytes,map,"enemy",type,[&](unsigned index,Block b) {
         auto p=detail::numeric_properties(bytes,b);
         Enemy t{};
@@ -134,6 +174,12 @@ Enemies read_enemies(const Bytes& bytes,const Map& map,const LoadData& load) {
             int id=int(p.at(139));
             if (id<0 || id>4) throw std::runtime_error("unknown swimming or flying enemy");
             t.kind=Species(unsigned(Species::fish)+id);
+        } else if (type==1122) {
+            int id=int(p.at(139));
+            if (id<0 || id>2) throw std::runtime_error("unknown crossing enemy");
+            t.kind=Species(unsigned(Species::carrier)+id);
+            t.first_idle=int(p.at(140))/10;
+            if (t.kind==Species::carrier && t.first_idle<=0) throw std::runtime_error("invalid bird interval");
         } else t.kind=Species::mine;
         if (!all.configs.count(t.kind)) all.configs.emplace(t.kind,config(t.kind,load));
         t.instance=index;
@@ -153,7 +199,7 @@ Enemies read_enemies(const Bytes& bytes,const Map& map,const LoadData& load) {
             t.timer=int(p.at(53));
             if (t.idle_time<=0) throw std::runtime_error("invalid patrol period");
         }
-        t.clip=1;
+        t.clip=t.kind==Species::dog ? 0 : 1;
         all.list.push_back(t);
     });
     return all;
@@ -165,6 +211,10 @@ std::vector<std::string> enemy_sprite_keys(const Enemies& all) {
         const auto& c=entry.second;
         for (const auto& a:c.idle) if (!a.sprite.empty()) keys.push_back(a.sprite);
         if (!c.run.sprite.empty()) keys.push_back(c.run.sprite);
+        if (!c.cargo.empty()) {
+            keys.push_back(c.loaded.sprite);
+            keys.push_back(c.cargo);
+        }
         keys.push_back(c.move.sprite);
     }
     return keys;
@@ -175,7 +225,8 @@ void step_enemies(Enemies& all, const std::vector<Segment>& lines, const Platfor
         if (!t.active) continue;
         const auto& c=all.configs.at(t.kind);
         if (t.kind>Species::leopard) {
-            drift(t,c,hero);
+            if (t.kind>Species::mine) fly_past(t,c,hero,lines);
+            else drift(t,c,hero);
             int span=c.move.frames*1024;
             t.phase=(t.phase+span/c.move.duration_ticks)%span;
             continue;
@@ -189,6 +240,18 @@ void step_enemies(Enemies& all, const std::vector<Segment>& lines, const Platfor
             continue;
         }
         float dx=hero.position.x-t.position.x;
+        if (t.kind==Species::dog && t.clip==0) {
+            bool awake=!hero.sneaking && !hero.swimming && std::abs(dx)<c.run_distance &&
+                       std::abs(hero.position.y-t.position.y)<c.body.h;
+            if (awake) { t.clip=1; t.facing=dx<0 ? -1 : 1; t.phase=0; }
+            else {
+                t.velocity.y+=c.gravity;
+                move_body(t.position,t.velocity,c.body,lines);
+                int span=c.idle[0].frames*1024;
+                t.phase=(t.phase+span/c.idle[0].duration_ticks)%span;
+                continue;
+            }
+        }
         t.chasing=c.run_distance>0 && std::abs(dx)<c.run_distance &&
                   std::abs(hero.position.y-t.position.y)<c.body.h && dx*t.facing>0;
         if (t.state==3 && !t.chasing) {
@@ -227,27 +290,39 @@ void step_enemies(Enemies& all, const std::vector<Segment>& lines, const Platfor
     }
 }
 
-void roll_over_enemies(Enemies& all,Rect barrel) {
+bool knock_down_enemies(Enemies& all,Rect area) {
+    bool contact=false;
     for (auto& t:all.list) {
         if (!t.active || t.state==16 || t.kind>Species::leopard) continue;
         auto body=all.configs.at(t.kind).body;
         float left=t.position.x+body.x,top=t.position.y+body.y;
-        if (left<barrel.x+barrel.w && barrel.x<left+body.w && top<barrel.y+barrel.h && barrel.y<top+body.h)
+        if (left<area.x+area.w && area.x<left+body.w && top<area.y+area.h && area.y<top+body.h) {
             stun(t);
+            contact=true;
+        }
     }
+    return contact;
 }
 
 EnemyContact touch_enemies(Enemies& all, PlatformPlayer& hero, bool boosting) {
     EnemyContact result;
-    if (hero.dying || hero.winning) return result;
+    if (hero.dying || hero.winning || hero.rotator>=0) return result;
     double hx=hero.position.x+hero.body.x, hy=hero.position.y+hero.body.y;
     for (auto& t : all.list) {
         if (!t.active || t.state==16) continue;
+        if (t.kind==Species::dog && !t.clip && hero.sneaking) continue;
         const auto& c=all.configs.at(t.kind);
+        if (t.fall_ticks && hx<t.drop.x+15 && hx+hero.body.w>t.drop.x-15 &&
+            hy<t.drop.y+15 && hy+hero.body.h>t.drop.y-15) {
+            t.fall_ticks=0;
+            if (hit_player(hero,{0,-5})) result.damage=1;
+            return result;
+        }
         double tx=t.position.x+c.body.x, ty=t.position.y+c.body.y;
         if (hx>=tx+c.body.w || tx>=hx+hero.body.w || hy>=ty+c.body.h || ty>=hy+hero.body.h) continue;
         double feet=hy+hero.body.h;
-        bool swimmer=t.kind==Species::fish || t.kind==Species::shark || t.kind==Species::jumping_fish;
+        bool swimmer=t.kind==Species::fish || t.kind==Species::shark || t.kind==Species::jumping_fish ||
+                     t.kind==Species::passing_fish;
         bool stomp=!swimmer && t.kind!=Species::mine && t.kind!=Species::hedgehog && feet<ty+0.8*c.body.h;
         if (stomp || (swimmer && hero.swimming && boosting)) {
             stun(t);
@@ -273,6 +348,10 @@ void draw_enemies(Image& out, Rect view, const Enemies& all, const CollectibleSp
     for (const auto& t : all.list) {
         if (!t.active) continue;
         const auto& c=all.configs.at(t.kind);
+        if (t.fall_ticks) {
+            const auto& cargo=lookup(c.cargo).get();
+            draw_player_frame(out,view,t.drop,cargo,1,0,-cargo.w/2,-cargo.h/2,false);
+        }
         const auto& a=current(t,c);
         const Image& strip=lookup(a.sprite);
         if (strip.h%a.frames) throw std::runtime_error("invalid enemy strip: "+a.sprite);

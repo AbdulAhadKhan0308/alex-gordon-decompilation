@@ -10,7 +10,7 @@ namespace ag {
 namespace {
 detail::AnimationIni hero_config(const Bytes& ini) {
     return {ini,"hero",{"stand","default","run","jump_up","jump_down","damage","die","win",
-                        "swim","swim_boost","swim_idle_in","swim_idle","v_rope","h_rope","d_rope","stair","tunnel","jump_double"}};
+                        "swim","swim_boost","swim_idle_in","swim_idle","v_rope","h_rope","d_rope","stair","tunnel","jump_double","walk"}};
 }
 }
 
@@ -57,7 +57,7 @@ PlatformPlayer platform_player(const StandingPlayer& start, const Bytes& ini) {
     p.swim_body=body("swim");
     int i=0;
     for (auto section : {"stand","run","jump_up","jump_down","damage","die","win",
-                         "swim","swim_boost","swim_idle_in","swim_idle","v_rope","h_rope","d_rope","stair","tunnel","jump_double"}) {
+                         "swim","swim_boost","swim_idle_in","swim_idle","v_rope","h_rope","d_rope","stair","tunnel","jump_double","walk"}) {
         auto& a=p.animations[i++];
         a={sprite_key(cfg.value("name",section)),cfg.integer("frames",section),cfg.integer("sprx",section),
            cfg.integer("spry",section),cfg.integer("time",section)/10};
@@ -72,16 +72,16 @@ void respawn_player(PlatformPlayer& p, Point anchor) {
     p.swimming=false;
     p.air=PlatformPlayer::full_air;
     p.idle_ticks=0;
-    p.grip=-1;
+    p.grip=p.rotator=-1;
     p.release_ticks=0;
     p.swing=p.swing_speed=0;
     p.position=anchor;
     p.velocity={};
     p.direction=p.jump_ticks=p.phase=0;
     p.air_jump=p.rolling=false;
-    p.ice_boots=false;
+    p.ice_boots=p.sneaking=false;
     p.boost_ticks=p.boost_total=0;
-    p.boost_power=0;
+    p.boost_power=p.boost_x=0;
     p.invulnerable=p.blink=p.hurt_ticks=0;
     p.dying=p.winning=p.cheering=p.finished=false;
     p.face_left=false;
@@ -91,7 +91,7 @@ void respawn_player(PlatformPlayer& p, Point anchor) {
 }
 
 bool hit_player(PlatformPlayer& p, Point knockback) {
-    if (p.invulnerable>0 || p.dying || p.winning) return false;
+    if (p.invulnerable>0 || p.dying || p.winning || p.rotator>=0) return false;
     p.grip=-1;
     p.velocity.x+=knockback.x;
     p.velocity.y+=knockback.y;
@@ -106,6 +106,7 @@ void bounce_player(PlatformPlayer& p, float impulse, int ticks) {
     p.velocity.y-=impulse;
     p.boost_ticks=p.boost_total=std::max(ticks,0);
     p.boost_power=impulse;
+    p.boost_x=0;
     p.jump_ticks=0;
     p.air_jump=true;
     p.rolling=false;

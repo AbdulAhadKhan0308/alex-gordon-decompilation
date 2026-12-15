@@ -122,12 +122,14 @@ bool on_ice(const PlatformPlayer& p, const std::vector<Segment>& lines) {
 void step_dry(PlatformPlayer& p, const std::vector<Segment>& lines, int dir, bool jump, bool descend=false) {
     auto& v=p.velocity;
     bool slip=on_ice(p,lines);
+    bool launched=p.boost_ticks>0 && p.boost_x!=0;
     v.x*=slip ? 0.985f : 0.9f;
     v.y*=0.9f;
-    if (dir!=p.direction && !slip) v.x=0;
+    if (dir!=p.direction && !slip && !launched) v.x=0;
     p.direction=dir;
     if (dir) p.face_left=dir<0;
-    if (std::abs(v.x)<3) v.x=std::clamp(v.x+dir*(slip ? .2f : 1.f),-3.f,3.f);
+    if (p.sneaking && !slip) v.x=float(dir);
+    else if (!launched && std::abs(v.x)<3) v.x=std::clamp(v.x+dir*(slip ? .2f : 1.f),-3.f,3.f);
     v.y+=0.6f;
     if (jump && (p.grounded || p.air_jump)) {
         p.rolling=!p.grounded;
@@ -139,7 +141,9 @@ void step_dry(PlatformPlayer& p, const std::vector<Segment>& lines, int dir, boo
         v.y+=(p.jump_ticks-- * -1.7f)*(1.f/50);
     } else if (p.boost_ticks) {
         // Port inference: the rebound thrust fades linearly, like the normal jump's.
-        v.y-=p.boost_power*float(p.boost_ticks--)/float(p.boost_total);
+        float remaining=float(p.boost_ticks--);
+        v.x+=p.boost_x*remaining/float(p.boost_total);
+        v.y-=p.boost_power*remaining/float(p.boost_total);
     }
 
     p.grounded=move_body(p.position,v,p.body,lines,descend);
@@ -260,7 +264,10 @@ void step_player(PlatformPlayer& p, const std::vector<Segment>& lines, Controls 
         throw std::invalid_argument("invalid movement direction");
     if (p.dying || p.winning) input={};
     if (p.release_ticks>0) --p.release_ticks;
-    if (p.swimming) swim(p,lines,input,water);
+    if (p.rotator>=0) {
+        p.velocity={};
+        input={};
+    } else if (p.swimming) swim(p,lines,input,water);
     else if (p.grip<0 || !climb(p,lines,climbs.at(p.grip),input)) {
         step_dry(p,lines,input.x,input.jump,input.y>0 && !input.jump);
         float centre=p.position.y+p.body.y+p.body.h/2.f;
@@ -281,6 +288,7 @@ void step_player(PlatformPlayer& p, const std::vector<Segment>& lines, Controls 
     Action next;
     if (p.dying) next=Action::die;
     else if (p.cheering) next=Action::win;
+    else if (p.rotator>=0) next=Action::stand;
     else if (p.hurt_ticks>0) { next=Action::hurt; --p.hurt_ticks; }
     else if (p.grip>=0) next=climbs[p.grip].pose;
     else if (p.swimming) {
@@ -288,7 +296,7 @@ void step_player(PlatformPlayer& p, const std::vector<Segment>& lines, Controls 
         else if (p.idle_ticks<p.animations[unsigned(Action::swim_idle_in)].duration_ticks) next=Action::swim_idle_in;
         else next=Action::swim_idle;
     } else if (p.rolling && p.velocity.y<0) next=Action::somersault;
-    else next=p.grounded ? (input.x ? Action::run : Action::stand) :
+    else next=p.grounded ? (input.x ? (p.sneaking ? Action::walk : Action::run) : Action::stand) :
                              (p.velocity.y<0 ? Action::rise : Action::fall);
     if (next!=p.action) { p.action=next; p.phase=0; p.finished=false; }
     else if (p.grip<0 || p.velocity.x!=0 || p.velocity.y!=0) {

@@ -208,6 +208,115 @@ void devices() {
     check(g.hero.position.x>200 && g.health==3,"wait for the press to rise and run under it");
 }
 
+void rotating_jump_pad() {
+    Game g;
+    g.hero=hero_at({0,20});
+    g.hero.grounded=false;
+    auto& pad=g.platforms.items.emplace_back();
+    pad.kind=Platform::rotator;
+    pad.tile.ox=-40;
+    pad.tile.oy=-48;
+    pad.tile.width=80;
+    pad.tile.height=96;
+    pad.rotation_speed=90;
+    pad.period=40;
+    pad.impulse.y=-2;
+    pad.thrust=3;
+    g.platforms.rotator_backs.emplace_back();
+    for (int i=0;i<99;++i) step_game(g,{1});
+    check(g.hero.rotator==0 && g.hero.position.x==0 && g.hero.velocity.x==0,
+          "the spinning pad must hold the player until a new jump");
+    step_game(g,{0,0,true});
+    for (int i=0;i<8;++i) step_game(g,{});
+    check(g.hero.rotator<0 && g.hero.position.x<-70 && g.hero.velocity.x<-8,
+          "a quarter turn must send the player left without immediate recapture");
+}
+
+void tiptoe() {
+    Game g;
+    g.lines={{-500,0,500,0,1000,3}};
+    g.hero=hero_at({-120,0});
+    g.enemies=synthetic();
+    auto& cfg=g.enemies.configs[Species::dog];
+    cfg=g.enemies.configs.at(Species::turtle);
+    cfg.run_speed=1.5f;
+    cfg.run_accel=.5f;
+    cfg.run_distance=200;
+    auto& guard=g.enemies.list.emplace_back(turtle(0,0,100,1));
+    guard.kind=Species::dog;
+    guard.clip=0;
+    for (int i=0;i<250;i++) step_game(g,{1,0,false,true});
+    check(!guard.clip && g.hero.position.x>100 && g.health==4 && g.hero.action==Action::walk,
+          "quiet walking must get past a sleeping guard");
+    step_game(g,{-1});
+    check(guard.clip && guard.chasing,"running nearby wakes the guard");
+}
+
+void moving_hazards() {
+    Game g;
+    g.lines={{-400,0,400,0,800,3}};
+    g.hero=hero_at({0,0});
+    auto& trap=g.traps.sources.emplace_back();
+    trap.kind=Trap::icicle;
+    trap.tile.width=20; trap.tile.height=40;
+    trap.tile.ox=-10; trap.tile.oy=-20;
+    trap.tile.y=-220;
+    trap.range_x=100; trap.range_y=400;
+    trap.gravity=.25f;
+    trap.warning=30;
+    trap.recharge=100;
+    g.traps.timers.resize(1);
+    for (int i=0;i<29;++i) step_game(g,{});
+    check(g.traps.moving.empty() && g.health==4,"icicle must warn before falling");
+    for (int i=0;i<42;++i) step_game(g,{});
+    check(g.health==3 && g.traps.moving.empty(),"falling icicle should disappear after one hit");
+    for (int i=0;i<59;++i) step_game(g,{1});
+    check(g.traps.timers[0]==0,"ice must recharge even when the hero leaves");
+
+    trap.kind=Trap::cone;
+    trap.recharge=0;
+    g.hero=hero_at({-80,0});
+    for (int i=0;i<90;++i) step_game(g,{});
+    check(g.traps.moving.size()==1 && g.traps.moving.front().resting,"a cone must stay on the floor");
+    g.enemies=synthetic();
+    g.enemies.list={turtle(90,90,150,1)};
+    for (int i=0;i<38;++i) step_game(g,{1});
+    check(g.health==3 && g.enemies.list[0].state==16,"a grounded cone can be kicked through a patrol");
+}
+
+void crossing_enemy() {
+    Game g;
+    g.lines={{-500,0,500,0,1000,3}};
+    g.hero=hero_at({0,0});
+    auto& cfg=g.enemies.configs[Species::carrier];
+    cfg.move=cfg.loaded={"wing",8,0,0,100};
+    cfg.body={-44,-44,88,44};
+    cfg.max_velocity=5; cfg.accel=.2f; cfg.damp=.95f;
+    auto& bird=g.enemies.list.emplace_back();
+    bird.kind=Species::carrier;
+    bird.state=4;
+    bird.position=bird.origin={100,-230};
+    bird.idle_time=3000; bird.first_idle=300;
+    for (int i=0;i<80 && bird.fall_ticks<2;++i) step_game(g,{});
+    check(bird.fall_ticks>=2 && bird.drop.y>bird.position.y && g.health==4,
+          "a crossing bird must release above the player, not inflict instant damage");
+    for (int i=0;i<100;++i) step_game(g,{});
+    check(!bird.fall_ticks && bird.reload>0 && bird.position.x<0 && g.health==3,
+          "the bird must fly on while a single falling object hits the stationary player");
+
+    Game start;
+    start.enemies.list.emplace_back().kind=Species::carrier;
+    start.goal.secrets.emplace_back();
+    Game original=start;
+    original.goal.secrets[0].found=true;
+    auto saved=save_progress(start,original);
+    saved[0]=4;
+    saved.erase(saved.end()-2);
+    restore_progress(start,g,saved);
+    check(g.goal.found==1 && g.enemies.list[0].active,
+          "older secret flags must not be mistaken for newly tracked crossing enemies");
+}
+
 void shake() {
     // 200 steps at 2 px, enveloped by sin(left/total): at most 2*sin(1) px, back to rest at the end.
     FollowCamera cam;
@@ -389,6 +498,10 @@ int main(int argc,char** argv) {
         swimming();
         platforms();
         devices();
+        rotating_jump_pad();
+        tiptoe();
+        moving_hazards();
+        crossing_enemy();
         if (argc==2) installed(argv[1]);
         else if (argc!=1) throw std::runtime_error("usage: actors_test [GAME_DATA_DIRECTORY]");
         std::cout<<"Turtle patrol, stomp, side hit, coin drop and level exit checks passed\n";

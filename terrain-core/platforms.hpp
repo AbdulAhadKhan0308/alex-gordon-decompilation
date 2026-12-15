@@ -6,10 +6,10 @@
 
 namespace ag {
 struct Platform {
-    enum Kind { lift, spring, falling, fragile, single_use, crate, barrel } kind;
+    enum Kind { lift, spring, falling, fragile, single_use, crate, barrel, rotator } kind;
     Tile tile;
     Point origin{}, travel{}, impulse{}, velocity{};
-    float width{}, stretch{}, thrust{}, inset{};
+    float width{}, stretch{}, thrust{}, inset{}, rotation_speed{};
     std::vector<Segment> surfaces;
     int period{}, pause{}, offset{}, timer{};
     float top() const { return tile.y+tile.oy+inset; }
@@ -27,6 +27,7 @@ struct Press {
 
 struct Platforms {
     std::vector<Platform> items;
+    std::vector<Tile> rotator_backs;
     std::map<unsigned,Press> presses;
     ParticleSystem debris;
     int rider=-1;
@@ -35,6 +36,7 @@ struct Platforms {
     bool advance(PlatformPlayer& hero, std::vector<Segment>& lines, std::uint64_t tick, Controls& input);
     std::optional<Point> land(PlatformPlayer& hero, float previous_y);
     void draw(Image& target, Rect view, const LoadSprite& load) const;
+    void draw_rotators(Image& target, Rect view, const LoadSprite& load) const;
 };
 
 Platforms read_platforms(const Bytes& bytes, const Map& map, std::vector<Segment>& lines);

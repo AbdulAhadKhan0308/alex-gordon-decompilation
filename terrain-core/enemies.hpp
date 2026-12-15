@@ -9,11 +9,13 @@
 
 namespace ag {
 enum class Species { dog, panda, hiena, archer, hippo, beaver, hedgehog, turtle, leopard,
-                     fish, shark, bird, jumping_fish, diving_bird, mine };
+                     fish, shark, bird, jumping_fish, diving_bird, mine, carrier, free_bird, passing_fish };
 struct EnemyConfig {
     std::array<Animation,4> idle;
     Animation move;
     Animation run;
+    Animation loaded;
+    std::string cargo;
     Rect body{};
     float accel{}, max_velocity{}, damp{}, gravity{}, idle_damp{};
     float run_distance{}, run_accel{}, run_damp{}, run_speed{};
@@ -35,6 +37,8 @@ struct Enemy {
     int phase, stunned_ticks;
     bool active=true;
     bool chasing{};
+    Point drop{};
+    int fall_ticks{}, reload{};
 };
 struct Enemies {
     std::map<Species,EnemyConfig> configs;
@@ -50,7 +54,7 @@ struct EnemyContact {
 Enemies read_enemies(const Bytes& map_bytes, const Map& map, const LoadData& load);
 std::vector<std::string> enemy_sprite_keys(const Enemies& enemies);
 void step_enemies(Enemies& enemies, const std::vector<Segment>& lines, const PlatformPlayer& hero);
-void roll_over_enemies(Enemies& enemies, Rect barrel);
+bool knock_down_enemies(Enemies& enemies, Rect area);
 EnemyContact touch_enemies(Enemies& enemies, PlatformPlayer& hero, bool boosting);
 void draw_enemies(Image& target, Rect view, const Enemies& enemies, const CollectibleSpriteLookup& lookup);
 }
