@@ -127,7 +127,10 @@ The app needs Android 8.0+ and an `arm64-v8a` phone or `x86_64` emulator.
    picker, including the bonus stages. In a collection challenge, collect the
    target number of treasures and visit all secret areas before time runs out.
    The timer reads `MM:SS`; active boosts have individual countdowns.
-   Tap **MENU** to pause, resume, replay or return to the viewer.
+   Tap **MENU** to pause, resume, replay or return to the viewer. With
+   `music` and `sound` from your local data tree, this menu also has
+   independent **Music** and **Sound effects** switches. Both folders are
+   optional; audio files are not included in either APK.
    After **GAME OVER!** or **TRY AGAIN!**, tap to retry. **Respawn** returns Alex to the last
    Lucky without costing a life. Money, coins, and level stars are kept across respawns. **Viewer**
    returns to the inspection view. The original
@@ -202,6 +205,9 @@ For example `160RDB` swims down-right with boost for 1.6 seconds. There are no
 position commands. Expect `result=PASS`, `50 clears: 35 campaign, 15 bonus
 (10 collection)` and `INSTRUMENTATION_CODE: -1`. This exercises the actual
 simulation in accelerated input batches, not every display frame or touch gesture.
+With both audio switches enabled and both Ogg folders present, add `-e audio true`
+before the instrumentation component to check music playback, a gameplay
+effect and pause/resume. The check uses Android's audio APIs, not a microphone.
 
 **Host verification without the Google SDK:** the [Android framework test](tests/android-host/)
 uses Robolectric API 35, native graphics, a local test document provider, the
@@ -382,8 +388,15 @@ contact commit `0x414540`
   supplies the art, contact box, animation and scores (10/50 for coins, zero for a level star). Windows
   routines `0x45b570` and `0x410980` handle player-only activation, deactivation
   and award. Gems and treasure add money without changing the coin count.
-  Life and heart pickups have their own effects. Original pickup sounds, rotating glow
-  effects and importing Windows profile saves are not implemented.
+  Life and heart pickups have their own effects. Rotating pickup glow effects and
+  importing Windows profile saves are not implemented.
+- [Android audio](android/src/main/java/org/alexgordon/terrain/PlayAudio.java):
+  the world or bonus music loops from the selected tree. The simulation reports
+  one-shot events for jumping, swimming, oxygen, damage, pickups, checkpoints,
+  secrets, boxes, springboards and the exit. The Android worker combines the
+  events across each batch of ticks; it does not play the same event once per
+  redraw. Playback pauses on audio focus loss and while the game is paused.
+  The sound choices and mix are not a comparison with the original audio.
 - [Gameplay HUD](android/src/main/java/org/alexgordon/terrain/PlayHud.java):
   the money bag shows **points**, not the number of objects picked up. Small
   and big coins both increment the separate Android `Coins: n/177` tally by
@@ -506,7 +519,7 @@ contact commit `0x414540`
 - On the tested installation 5-8 refers to a missing `design6/decor/cactus_4`.
   Android logs and skips absent static foreground decorations only. A missing
   sprite also used by terrain, actors or another layer is still a load error.
-- The original menus, sound, aimed catapults and
+- The original menus, aimed catapults and
   some enemy attacks and effects remain incomplete. A successful route is not
   proof of matching difficulty, all pickups or all possible interactions.
 

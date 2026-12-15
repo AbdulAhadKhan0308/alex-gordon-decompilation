@@ -16,6 +16,7 @@ struct Scene {
     std::set<std::string> keys;
     std::unordered_map<std::string, ag::Image> textures;
     std::optional<ag::Image> frame;         // reused Play frame, so a frame allocates nothing
+    std::uint32_t sounds{};
 };
 
 // Preserve pending JVM exceptions (including OOM); never unwind C++ exceptions into Java.
@@ -165,6 +166,11 @@ template<class Keys> jobjectArray strings_of(JNIEnv* env, const Keys& keys) {
 }
 
 extern "C" JNIEXPORT jobjectArray JNICALL
+Java_org_alexgordon_terrain_NativeLevel_soundKeys(JNIEnv* env, jclass) {
+    return jni<jobjectArray>(env,nullptr,[&] { return strings_of(env,ag::SoundCues::files); });
+}
+
+extern "C" JNIEXPORT jobjectArray JNICALL
 Java_org_alexgordon_terrain_NativeLevel_keys(JNIEnv* env, jclass, jlong handle) {
     return jni<jobjectArray>(env,nullptr,[&] { return strings_of(env,scene(handle).keys); });
 }
@@ -296,7 +302,9 @@ Java_org_alexgordon_terrain_NativeLevel_step(JNIEnv* env, jclass, jlong handle, 
     return jni<jint>(env,0,[&] {
         auto& g=play(handle);
         if (ticks<0 || ticks>12) throw std::runtime_error("invalid Play tick batch");
-        for (int i=0;i<ticks;i++) ag::step_game(g,{x,y,i==0 && jump,boost!=0});
+        auto& sounds=scene(handle).sounds;
+        sounds=0;
+        for (int i=0;i<ticks;i++) sounds|=ag::step_game(g,{x,y,i==0 && jump,boost!=0}).mask;
         return static_cast<jint>(g.loot.score);
     });
 }
@@ -305,6 +313,7 @@ extern "C" JNIEXPORT void JNICALL
 Java_org_alexgordon_terrain_NativeLevel_respawnAtCheckpoint(JNIEnv* env, jclass, jlong handle) {
     jni<int>(env,0,[&] {
         ag::respawn_at_checkpoint(play(handle));
+        scene(handle).sounds=0;
         return 1;
     });
 }
@@ -315,6 +324,7 @@ Java_org_alexgordon_terrain_NativeLevel_restartLevel(JNIEnv* env, jclass, jlong 
         auto& s=scene(handle);
         play(handle);
         s.game=s.start;
+        s.sounds=0;
         return 1;
     });
 }
@@ -338,6 +348,7 @@ Java_org_alexgordon_terrain_NativeLevel_restoreState(JNIEnv* env, jclass, jlong 
         env->GetIntArrayRegion(data,0,static_cast<jsize>(state.size()),state.data());
         if (env->ExceptionCheck()) return 0;
         ag::restore_progress(*scene(handle).start,g,{state.begin(),state.end()});
+        scene(handle).sounds=0;
         return 1;
     });
 }
@@ -363,7 +374,7 @@ Java_org_alexgordon_terrain_NativeLevel_progress(JNIEnv* env, jclass, jlong hand
                        jint(g.hero.grip),jint(g.elapsed_ticks()/100),jint(g.goal.seconds),
                        jint(g.goal.required),jint(g.loot.treasure),jint(g.goal.found),jint(g.goal.secrets.size()),
                        jint(g.hint),(g.freeze_ticks+99)/100,(g.sleep_ticks+99)/100,
-                       (g.lava_ticks+99)/100,(g.ice_ticks+99)/100};
+                       (g.lava_ticks+99)/100,(g.ice_ticks+99)/100,jint(scene(handle).sounds)};
         return integers(env,values,jsize(std::size(values)));
     });
 }

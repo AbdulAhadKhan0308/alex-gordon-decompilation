@@ -371,10 +371,13 @@ final class PairReference {
         require(level.playerAnchor()[1]<-210,"Jump did not lift Alex above the first platform");
         require(level.advance(12,1,false)==0,"Coin awarded before contact");
         require(level.advance(12,1,false)==10 && level.progress().coins==1,"First small coin not counted");
+        int coin=Arrays.asList(NativeLevel.soundKeys()).indexOf("bonus_coin_sm");
+        require(coin>=0 && (level.progress().sounds&(1<<coin))!=0,"Lost coin sound within a batch");
         int[] firstCoinHud=hudPixels(hud,level.progress());
         checkHudColor(firstCoinHud[12*800+108],87,47,7,"Ten points, not one coin, in the money display");
         checkHudColor(firstCoinHud[15*800+121],87,47,7,"Final zero in 0000010");
         require(level.advance(12,1,false)==10,"First coin awarded twice");
+        require((level.progress().sounds&(1<<coin))==0,"Repeated pickup sound without a new coin");
         int score=level.advance(12,1,false);
         require(level.playerAnchor()[1]==-150 && score==20 && level.progress().coins==2,"Platform landing/second coin failed: "+score);
         int probe=32*64+16;

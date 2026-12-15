@@ -17,10 +17,11 @@ import java.util.concurrent.TimeUnit;
 
 /** Runs on an Android device after the user has chosen the original data folder once. */
 public final class TerrainCheck extends Instrumentation {
-    private boolean allCourses;
+    private boolean allCourses, testAudio;
     @Override public void onCreate(Bundle args) {
         super.onCreate(args);
         allCourses=args!=null && "all".equals(args.getString("courses"));
+        testAudio=args!=null && "true".equals(args.getString("audio"));
         start();
     }
 
@@ -45,6 +46,36 @@ public final class TerrainCheck extends Instrumentation {
     private static void touch(View v, long down, int action, float x, float y) {
         MotionEvent e = MotionEvent.obtain(down,SystemClock.uptimeMillis(),action,x,y,0);
         try { v.dispatchTouchEvent(e); } finally { e.recycle(); }
+    }
+
+    private void checkAudio(Context ctx,GameFolder folder) throws Exception {
+        PairReference.require("bonus".equals(folder.musicTrack("1-7",true)) &&
+                "theme5".equals(folder.musicTrack("5-10",false)),"Wrong bonus or campaign music");
+        int jump;
+        try (NativeLevel level=folder.load("1-1",true,null)) {
+            level.advance(12,1,true);
+            jump=level.progress().sounds;
+            PairReference.require(jump!=0,"Missing jump sound");
+        }
+        PlayAudio audio=new PlayAudio(ctx,folder,folder.musicTrack("1-1",false));
+        try {
+            ui(() -> { audio.resume(); return null; });
+            long deadline=SystemClock.elapsedRealtime()+5000;
+            while (!ui(() -> audio.playingMusic() && audio.play(jump))) {
+                PairReference.require(SystemClock.elapsedRealtime()<deadline,
+                        "Music/effect did not start. Supply music and sound and enable both in MENU.");
+                SystemClock.sleep(50);
+            }
+            ui(() -> {
+                audio.pause();
+                PairReference.require(!audio.playingMusic() && !audio.play(jump),"Audio continued during pause");
+                audio.resume();
+                PairReference.require(audio.playingMusic(),"Music did not resume");
+                return null;
+            });
+        } finally {
+            ui(() -> { audio.close(); return null; });
+        }
     }
 
     @Override public void onStart() {
@@ -79,6 +110,7 @@ public final class TerrainCheck extends Instrumentation {
             } while (SystemClock.elapsedRealtime()<deadline);
             final TerrainView v = found;
             PairReference.require(v!=null,"Viewer did not load the selected folder");
+            if (testAudio) checkAudio(ctx,playFolder);
             ui(() -> {
                 v.focusPair();
                 float before = v.centerX();
@@ -90,7 +122,8 @@ public final class TerrainCheck extends Instrumentation {
                 return null;
             });
             code = Activity.RESULT_OK;
-            result.putString("result","PASS: viewer, HUD, saves, swim, ropes, damage; "+coverage);
+            result.putString("result","PASS: viewer, HUD, saves, swim, ropes, damage; "+coverage+
+                    (testAudio ? "; audio start/pause/resume" : ""));
         } catch (Exception | AssertionError e) {
             result.putString("result","FAIL: "+android.util.Log.getStackTraceString(e));
         } finally {

@@ -154,16 +154,19 @@ LevelCollectibles::Pickups LevelCollectibles::collect(Rect p) {
         // 0x45b570 rejects non-player contacts and disables the picked item;
         // 0x410980 increments the placed-bonus count and adds its unsigned INI score.
         c.collected = true;
-        if (c.kind==Collectible::star) stars |= c.star_bit;
+        if (c.kind==Collectible::star) { stars |= c.star_bit; picked.star=true; }
         else if (c.kind==Collectible::extra_life) ++picked.lives;
         else if (c.kind==Collectible::heart) ++picked.hearts;
         else if (c.kind==Collectible::freeze) picked.freeze=true;
         else if (c.kind==Collectible::sleep) picked.sleep=true;
         else if (c.kind==Collectible::lava_boots) picked.lava=true;
         else if (c.kind==Collectible::ice_boots) picked.ice=true;
-        else if (!c.loose) {
-            if (c.kind==Collectible::coin) ++coins;
-            ++treasure;
+        else {
+            if (c.kind==Collectible::coin) {
+                picked.coin_value=std::max(picked.coin_value,c.score);
+                if (!c.loose) ++coins;
+            } else picked.valuable=true;
+            if (!c.loose) ++treasure;
         }
         score += c.score;
     }

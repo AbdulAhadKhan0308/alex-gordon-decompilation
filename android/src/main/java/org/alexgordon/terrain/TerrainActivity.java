@@ -155,7 +155,15 @@ public final class TerrainActivity extends Activity {
     private void pauseMenu() {
         if (game==null || !mode.isEnabled()) return;
         game.saveNow();
-        showPaused(new AlertDialog.Builder(this).setTitle("Paused")
+        AlertDialog.Builder pause=new AlertDialog.Builder(this).setTitle("Paused");
+        if (game.hasAudio()) {
+            SharedPreferences prefs=getSharedPreferences(PREFS,MODE_PRIVATE);
+            String[] keys={PlayAudio.MUSIC,PlayAudio.EFFECTS};
+            pause.setMultiChoiceItems(new String[]{"Music","Sound effects"},
+                    new boolean[]{prefs.getBoolean(keys[0],true),prefs.getBoolean(keys[1],true)},
+                    (dialog,i,checked) -> prefs.edit().putBoolean(keys[i],checked).apply());
+        }
+        showPaused(pause
                 .setPositiveButton("Resume",null)
                 .setNegativeButton("Replay",(dialog,which) -> game.replay())
                 .setNeutralButton("Viewer",(dialog,which) -> load(folder,null,null,null)));
@@ -201,18 +209,26 @@ public final class TerrainActivity extends Activity {
                 int[] bounds;
                 float[] player;
                 PlayHud hud;
+                PlayAudio audio;
                 try {
                     if (restore) save.restore(stage,opened);
                     hud=play ? source.loadHud(stage,opened) : null;
                     bounds=opened.bounds();
                     player=opened.playerAnchor();
+                    audio=play ? new PlayAudio(getApplicationContext(),source,
+                            source.musicTrack(stage,opened.progress().limit>0)) : null;
                 }
                 catch (IOException | SecurityException | IllegalArgumentException e) { opened.close(); throw e; }
                 runOnUiThread(() -> {
-                    if (ticket != generation) { opened.close(); return; }
+                    if (ticket != generation) {
+                        if (audio!=null) audio.close();
+                        opened.close();
+                        return;
+                    }
                     try {
                         getContentResolver().takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION);
                     } catch (SecurityException e) {
+                        if (audio!=null) audio.close();
                         opened.close();
                         mode.setEnabled(folder!=null);
                         if (game!=null && resumed) game.resumeGame();
@@ -237,7 +253,7 @@ public final class TerrainActivity extends Activity {
                     focus.setEnabled(true);
                     if (play) {
                         focus.setOnClickListener(v -> chooseLevel(stages));
-                        game = new PlaySurface(this,opened,hud,stage,save,worker,status::setText,
+                        game = new PlaySurface(this,opened,hud,audio,stage,save,worker,status::setText,
                                 p -> status.setText(p.outcome==NativeLevel.COMPLETE ? "Level "+stage+" complete! Tap to continue." :
                                         p.outcome==NativeLevel.GAME_OVER ? "Game over. Tap the game to try again." :
                                         p.outcome==NativeLevel.FAILED ? "Challenge failed. Tap to retry." :

@@ -1,6 +1,7 @@
 package org.alexgordon.terrain;
 
 import android.content.ContentResolver;
+import android.content.res.AssetFileDescriptor;
 import android.database.Cursor;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
@@ -15,6 +16,7 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.List;
@@ -31,6 +33,7 @@ final class GameFolder {
     private final ContentResolver resolver;
     private final Uri tree;
     private final Map<String, Map<String, String>> directories = new HashMap<>();
+    private List<String> campaign;
 
     GameFolder(ContentResolver resolver, Uri tree) {
         this.resolver = resolver;
@@ -57,8 +60,7 @@ final class GameFolder {
         return entries;
     }
 
-    // Also called synchronously by NativeLevel.open for the descriptors used by this map.
-    private byte[] read(String path, boolean optional) throws IOException {
+    private Uri document(String path, boolean optional) throws IOException {
         String id = DocumentsContract.getTreeDocumentId(tree);
         String[] parts = path.split("/");
         for (int i = 0; i < parts.length; i++) {
@@ -68,7 +70,26 @@ final class GameFolder {
                 throw new IOException("Missing " + path + ". Choose the game's data folder.");
             }
         }
-        Uri uri = DocumentsContract.buildDocumentUriUsingTree(tree, id);
+        return DocumentsContract.buildDocumentUriUsingTree(tree, id);
+    }
+
+    AssetFileDescriptor audio(String directory,String name) throws IOException {
+        if (!children(DocumentsContract.getTreeDocumentId(tree)).containsKey(directory)) return null;
+        String path=directory+"/"+name+".ogg";
+        Uri uri=document(path,true);
+        if (uri==null) {
+            Log.w("GameFolder","Missing optional audio: "+path);
+            return null;
+        }
+        AssetFileDescriptor file=resolver.openAssetFileDescriptor(uri,"r");
+        if (file==null) throw new IOException("Cannot open "+path);
+        return file;
+    }
+
+    // Also called synchronously by NativeLevel.open for the descriptors used by this map.
+    private byte[] read(String path, boolean optional) throws IOException {
+        Uri uri=document(path,optional);
+        if (uri==null) return null;
         try (InputStream in = resolver.openInputStream(uri)) {
             if (in == null) throw new IOException("Cannot open " + path);
             ByteArrayOutputStream out = new ByteArrayOutputStream();
@@ -101,17 +122,30 @@ final class GameFolder {
         return levels;
     }
 
+    private List<String> campaign() throws IOException {
+        if (campaign==null) {
+            byte[] world=read("maps/map.map",true);
+            campaign=world==null ? Collections.emptyList() : Arrays.asList(NativeLevel.campaign(world));
+        }
+        return campaign;
+    }
+
+    String musicTrack(String id,boolean timed) throws IOException {
+        List<String> main=campaign();
+        boolean bonus=main.isEmpty() ? timed : !main.contains(id);
+        return bonus ? "bonus" : "theme"+id.substring(0,id.indexOf('-'));
+    }
+
     String next(String id, List<String> available) throws IOException {
-        byte[] world=read("maps/map.map",true);
+        List<String> main=campaign();
         String next;
-        if (world==null) {
+        if (main.isEmpty()) {
             int dash=id.indexOf('-');
             next=id.substring(0,dash+1)+(Integer.parseInt(id.substring(dash+1))+1);
         } else {
-            List<String> campaign=Arrays.asList(NativeLevel.campaign(world));
-            int i=campaign.indexOf(id);
-            if (i<0 || i+1>=campaign.size()) return null;
-            next=campaign.get(i+1);
+            int i=main.indexOf(id);
+            if (i<0 || i+1>=main.size()) return null;
+            next=main.get(i+1);
         }
         return available.contains(next) ? next : null;
     }

@@ -8,6 +8,14 @@
 #include <stdexcept>
 
 namespace ag {
+const std::array<std::string,SoundCues::count> SoundCues::files{
+    "hero_jump0","hero_double_jump","hero_land","hero_water_drop","hero_water_attack","hero_air_warn",
+    "hero_air_charge","hero_swim0","hero_damage0","hero_death","hero_win","checkpoint","secret",
+    "bonus_coin_sm","bonus_coin_bg","bonus_diamond","bonus_star","bonus_life","bonus_health",
+    "bonus_freeze","bonus_sleep","bonus_lava","bonus_ice","box","hero_kick","jumpad_1",
+    "win_flag","win_start_destr","win_finish_destr","hero_rope0"
+};
+
 namespace {
 constexpr int full_health=4;
 constexpr int enemy_effect_time=1000, boots_time=2000;
@@ -206,7 +214,8 @@ std::vector<std::string> game_sprite_keys(const Game& g) {
     return keys;
 }
 
-void step_game(Game& g, Controls input) {
+SoundCues step_game(Game& g, Controls input) {
+    SoundCues cues;
     auto& p=g.hero;
     if (g.outcome!=Game::playing) {
         // The world keeps moving behind the banner (gate sheen, turtles, scenery).
@@ -215,15 +224,33 @@ void step_game(Game& g, Controls input) {
         step_scenery(g.scenery,{});
         ++g.outcome_ticks;
         ++g.ticks;
-        return;
+        return cues;
     }
     auto fixed=g.lines.size();
     bool crushed=g.platforms.advance(p,g.lines,g.ticks,input);
     float previous_y=p.position.y;
+    int air=p.air, health=g.health, grip=p.grip, jumping=p.jump_ticks;
+    bool wet=p.swimming, grounded=p.grounded;
+    auto pose=p.action;
     p.ice_boots=g.ice_ticks>0;
     step_player(p,g.lines,input,g.water,g.climbs);
+    if (input.jump && p.jump_ticks>0 && p.jump_ticks>=jumping)
+        cues.add(p.rolling ? SoundCues::double_jump : SoundCues::jump);
+    if (grip<0 && p.grip>=0) cues.add(SoundCues::rope);
+    if (p.swimming && !p.dying) {
+        if (!wet) cues.add(SoundCues::splash);
+        else if (p.action==Action::swim_boost && pose!=p.action) cues.add(SoundCues::boost);
+        else if (p.action==Action::swim && g.ticks%30==0) cues.add(SoundCues::swim);
+        if (p.air<=PlatformPlayer::full_air/5 && g.ticks%50==0) cues.add(SoundCues::low_air);
+        if (p.air==PlatformPlayer::full_air && air<p.air-100) cues.add(SoundCues::refill);
+    }
+    int thrust=p.boost_ticks;
     auto box_drop=g.platforms.land(p,previous_y);
-    if (box_drop) g.loot.drop(*box_drop,5+g.enemies.rand15()%5,60,120,g.enemies.rng);
+    if (box_drop) {
+        cues.add(SoundCues::box);
+        g.loot.drop(*box_drop,5+g.enemies.rand15()%5,60,120,g.enemies.rng);
+    } else if (p.boost_ticks>thrust) cues.add(SoundCues::pad);
+    else if (!grounded && p.grounded && !p.dying) cues.add(SoundCues::land);
     g.lines.resize(fixed);
     if (!p.air) g.health=0;
     if (g.freeze_ticks) --g.freeze_ticks;
@@ -235,34 +262,50 @@ void step_game(Game& g, Controls input) {
         if (t.kind==Platform::barrel && !t.broken() && std::abs(t.velocity.x)>1)
             roll_over_enemies(g.enemies,box_of(t.tile));
     auto hit=g.sleep_ticks ? EnemyContact{} : touch_enemies(g.enemies,p,input.boost && (input.x || input.y));
-    if (hit.drops) g.loot.drop(hit.at,hit.drops,hit.angle0,hit.angle1,g.enemies.rng);
+    if (hit.drops) {
+        cues.add(SoundCues::stomp);
+        g.loot.drop(hit.at,hit.drops,hit.angle0,hit.angle1,g.enemies.rng);
+    }
     if (hit.damage) {
         g.health=std::max(0,g.health-hit.damage);
         if (!g.health) p.dying=true;
     }
     g.camera.follow(camera_target(p));
     auto box=hero_box(p);
+    auto secrets=g.goal.found;
     check_zones(g,box,crushed);
-    if (g.outcome==Game::failed) return;
+    if (g.health<health) cues.add(p.dying ? SoundCues::death : SoundCues::hit);
+    if (g.goal.found!=secrets) cues.add(SoundCues::secret);
+    if (g.outcome==Game::failed) return cues;
     if (!p.dying) {
+        auto marker=g.checkpoints.current;
         g.checkpoints.step(p);
+        if (g.checkpoints.current!=marker) cues.add(SoundCues::checkpoint);
         const auto items=g.loot.collect(box);
         g.lives+=items.lives;
         g.health=std::min(5,g.health+items.hearts);
-        if (items.freeze) g.freeze_ticks=enemy_effect_time;
-        if (items.sleep) g.sleep_ticks=enemy_effect_time;
-        if (items.lava) g.lava_ticks=boots_time;
-        if (items.ice) g.ice_ticks=boots_time;
+        if (items.coin_value) cues.add(items.coin_value>=50 ? SoundCues::big_coin : SoundCues::small_coin);
+        if (items.valuable) cues.add(SoundCues::treasure);
+        if (items.star) cues.add(SoundCues::star);
+        if (items.lives) cues.add(SoundCues::life);
+        if (items.hearts) cues.add(SoundCues::heart);
+        if (items.freeze) { g.freeze_ticks=enemy_effect_time; cues.add(SoundCues::freeze); }
+        if (items.sleep) { g.sleep_ticks=enemy_effect_time; cues.add(SoundCues::sleep); }
+        if (items.lava) { g.lava_ticks=boots_time; cues.add(SoundCues::lava); }
+        if (items.ice) { g.ice_ticks=boots_time; cues.add(SoundCues::ice); }
     }
     g.loot.step_loose(g.lines);
     int door=g.exit.state;
     step_exit(g.exit,p);
     // 0x4610e9: as the rock starts to break, the camera shakes for 200 steps at up to 2 px.
-    if (door==1 && g.exit.state==2) g.camera.shake(200,2);
+    if (door==0 && g.exit.state==1) cues.add(SoundCues::flag);
+    if (door==1 && g.exit.state==2) { g.camera.shake(200,2); cues.add(SoundCues::opening); }
+    if (door==2 && g.exit.state==3) cues.add(SoundCues::opened);
     step_scenery(g.scenery,{true,box,p.velocity.x,p.velocity.y});
     if (g.exit.complete) g.outcome=Game::complete;
     if (g.goal.required && g.loot.treasure>=g.goal.required &&
         g.goal.found==g.goal.secrets.size() && !p.dying) g.outcome=Game::complete;
+    if (g.outcome==Game::complete) cues.add(SoundCues::win);
     if (g.goal.seconds && !p.winning && g.outcome==Game::playing &&
         (g.ticks+1>=std::uint64_t(g.goal.seconds)*100 || p.dying)) g.outcome=Game::failed;
     // 0x4126b0: after [die] the hero loses a life and restarts at the last Lucky with full health.
@@ -272,6 +315,7 @@ void step_game(Game& g, Controls input) {
         else { respawn(g); g.health=full_health; }
     }
     ++g.ticks;
+    return cues;
 }
 
 void respawn_at_checkpoint(Game& g) {

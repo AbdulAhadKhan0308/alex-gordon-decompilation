@@ -26,7 +26,11 @@ struct LevelCollectibles {
     unsigned total_coins{}, star_slots{}, total_treasure{};
     unsigned coins{}, stars{}, score{}, treasure{};
     std::vector<Collectible> drop_styles;
-    struct Pickups { int hearts{}, lives{}; bool freeze{}, sleep{}, lava{}, ice{}; };
+    struct Pickups {
+        int hearts{}, lives{};
+        bool freeze{}, sleep{}, lava{}, ice{}, star{}, valuable{};
+        unsigned coin_value{};
+    };
     Pickups collect(Rect player_world_box);
     // [drop_item] (turtle.ini): `count` coins fanned between angles a0 and a1 degrees (0 = right, 90 = up).
     void drop(Point at, int count, int a0, int a1, std::uint32_t& rng);

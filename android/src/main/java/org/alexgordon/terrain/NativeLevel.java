@@ -41,7 +41,7 @@ final class NativeLevel implements AutoCloseable {
     static final class Progress {
         final int coins, totalCoins, starMask, starSlots, score, checkpoint, lives, health, outcome, outcomeTicks;
         final int airPermille, grip, seconds;
-        final int limit, required, treasure, secrets, totalSecrets, hint;
+        final int limit, required, treasure, secrets, totalSecrets, hint, sounds;
         private final int[] values;
         Progress(int[] values) {
             this.values=values;
@@ -50,7 +50,7 @@ final class NativeLevel implements AutoCloseable {
             outcome=values[8]; outcomeTicks=values[9];
             airPermille=values[10]; grip=values[11]; seconds=values[12];
             limit=values[13]; required=values[14]; treasure=values[15];
-            secrets=values[16]; totalSecrets=values[17]; hint=values[18];
+            secrets=values[16]; totalSecrets=values[17]; hint=values[18]; sounds=values[23];
         }
         int starCount() { return Integer.bitCount(starMask); }
         boolean swimming() { return airPermille>=0; }
@@ -65,6 +65,7 @@ final class NativeLevel implements AutoCloseable {
     @Override public void close() { dispose(handle); handle = 0; }
 
     static native String[] campaign(byte[] world) throws IOException;
+    static native String[] soundKeys() throws IOException;
     private static native long open(byte[] map, byte[] wrf, GameFolder folder, boolean play, int money, int lives)
             throws IOException;
     private static native int step(long handle, int ticks, int x, int y, boolean jump, boolean boost) throws IOException;

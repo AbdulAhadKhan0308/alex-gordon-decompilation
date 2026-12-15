@@ -16,6 +16,7 @@ import java.util.function.Consumer;
 final class PlaySurface extends View {
     private final NativeLevel level;
     private final PlayHud hud;
+    private final PlayAudio audio;
     private final Executor worker;
     private final Consumer<String> errors;
     private final Consumer<NativeLevel.Progress> reportProgress, onComplete;
@@ -35,12 +36,12 @@ final class PlaySurface extends View {
     private final Bitmap[] bitmaps = new Bitmap[2];
     private int slot;
 
-    PlaySurface(Context context, NativeLevel level, PlayHud hud, String stage, PlaySave save, Executor worker,
+    PlaySurface(Context context, NativeLevel level, PlayHud hud, PlayAudio audio, String stage, PlaySave save, Executor worker,
                 Consumer<String> errors, Consumer<NativeLevel.Progress> reportProgress,
                 Consumer<NativeLevel.Progress> onComplete,Runnable menu) {
         super(context);
         this.level=level; this.worker=worker;
-        this.errors=errors; this.hud=hud; this.reportProgress=reportProgress;
+        this.errors=errors; this.hud=hud; this.audio=audio; this.reportProgress=reportProgress;
         this.stage=stage; this.save=save; this.onComplete=onComplete;
         this.menu=menu;
         paint.setFilterBitmap(false);
@@ -64,6 +65,7 @@ final class PlaySurface extends View {
         else replay();
     }
     void replay() { restart=true; }
+    boolean hasAudio() { return audio.available(); }
 
     void holdLeft(boolean held) { left=held; }
     void holdRight(boolean held) { right=held; }
@@ -86,14 +88,16 @@ final class PlaySurface extends View {
     void resumeGame() {
         if (closed || running) return;
         running=true;
+        audio.resume();
         clock=SystemClock.uptimeMillis();
         postOnAnimation(pump);
     }
     void pauseGame() {
         running=left=right=up=down=boost=jump=respawn=restart=false;
+        audio.pause();
         removeCallbacks(pump);
     }
-    void close() { closed=true; pauseGame(); }
+    void close() { closed=true; pauseGame(); audio.close(); }
 
     private void saveProgress(NativeLevel.Progress current,boolean force) {
         if (current.health==0 && current.outcome==NativeLevel.PLAYING) return;
@@ -153,6 +157,7 @@ final class PlaySurface extends View {
                 post(() -> {
                     busy=false;
                     if (closed) return;
+                    if (running) audio.play(nextProgress.sounds);
                     // On the UI thread, into the bitmap that is not on screen.
                     next.setPixels(pixels,0,w,0,0,w,h);
                     frame=next;

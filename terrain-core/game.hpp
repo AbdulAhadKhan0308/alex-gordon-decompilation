@@ -19,6 +19,17 @@ struct Objective {
     std::vector<Secret> secrets;
     unsigned found{};
 };
+
+// Merge tick events within a render batch so a short contact isn't lost between frames.
+struct SoundCues {
+    enum Key { jump, double_jump, land, splash, boost, low_air, refill, swim, hit, death, win, checkpoint,
+               secret, small_coin, big_coin, treasure, star, life, heart, freeze, sleep, lava, ice, box,
+               stomp, pad, flag, opening, opened, rope, count };
+    static_assert(count<=32);
+    static const std::array<std::string,count> files;
+    std::uint32_t mask{};
+    void add(Key event) { mask|=1u<<event; }
+};
 // The Play-mode level: everything one 10 ms tick can change. Copy it to keep a restart point.
 struct Game {
     Point spawn{};
@@ -55,8 +66,8 @@ std::vector<std::string> campaign_stages(const Bytes& world);
 Game open_game(const Bytes& map_bytes, const Map& map, std::vector<Segment> lines, const LoadData& load);
 std::vector<std::string> game_sprite_keys(const Game& game);
 // Player, turtles and their contacts, camera, Lucky, coins, the exit and scenery, then death and respawn.
-void step_game(Game& game, Controls input);
-inline void step_game(Game& game, int direction, bool jump) { step_game(game,{direction,0,jump}); }
+SoundCues step_game(Game& game, Controls input);
+inline SoundCues step_game(Game& game, int direction, bool jump) { return step_game(game,{direction,0,jump}); }
 // The manual Respawn button (a port affordance): ignored while dying, winning or after the outcome.
 void respawn_at_checkpoint(Game& game);
 // Persist only durable level progress. Transient physics resumes at the saved checkpoint.
