@@ -105,7 +105,10 @@ The app needs Android 8.0+ and an `arm64-v8a` phone or `x86_64` emulator.
      and the evening scenery in the folders above. Prefer copying `data` in
      full, including `maps\map.map` for the main campaign order.
 
-   Hold **Left** or **Right**, then tap **Jump**. On a PC emulator the arrow
+   In portrait the six controls sit below the game. In landscape they move
+   to the sides of a 4:3 view so the controls do not cover the HUD or crop
+   the floor. Rotating the phone keeps the running level. Hold **Left** or
+   **Right**, then tap **Jump**. On a PC emulator the arrow
    keys (or WASD) and Space also work. Press **Jump** again during a jump
    for a second jump. In water steer with all four directions,
    hold **Boost** (Ctrl) to swim faster, and use **Jump** near the surface
@@ -135,7 +138,7 @@ The app needs Android 8.0+ and an `arm64-v8a` phone or `x86_64` emulator.
    optional; audio files are not included in either APK.
    After **GAME OVER!** or **TRY AGAIN!**, tap to retry. **Respawn** returns Alex to the last
    Lucky without costing a life. Money, coins, and level stars are kept across respawns. **Viewer**
-   returns to the inspection view. The original
+   at the top returns to the inspection view, where you can change folders. The original
    terrain/standing preview still works without the additional Play assets.
 6. The app saves when you reach a checkpoint, gain or lose a life, complete
    a level, switch to Viewer or leave the app. Tap **Play**, then **Continue**
@@ -207,6 +210,9 @@ For example `160RDB` swims down-right with boost for 1.6 seconds. There are no
 position commands. Expect `result=PASS`, `50 clears: 35 campaign, 15 bonus
 (10 collection)` and `INSTRUMENTATION_CODE: -1`. This exercises the actual
 simulation in accelerated input batches, not every display frame or touch gesture.
+The device check also dispatches two simultaneous touches to the live
+[mobile controls](android/src/main/java/org/alexgordon/terrain/PlayDeck.java),
+checks that Alex moves and jumps and verifies that cancelling the gesture stops movement.
 With both audio switches enabled and both Ogg folders present, add `-e audio true`
 before the instrumentation component to check music playback, a gameplay
 effect and pause/resume. The check uses Android's audio APIs, not a microphone.
@@ -215,7 +221,8 @@ effect and pause/resume. The check uses Android's audio APIs, not a microphone.
 uses Robolectric API 35, native graphics, a local test document provider, the
 production Java classes and the production JNI source built for the desktop.
 It exercises folder lookup, JPEG decoding, the reference crop, Android bitmap
-drawing, dragging and recentering. It draws each installed stage and runs
+drawing, dragging and recentering, both control layouts and a pause-to-viewer
+round trip without audio. It draws each installed stage and runs
 the same full replay when all 50 are installed. Set `JAVA_HOME`, use a JDK supported by
 Gradle 9.1, and run from the root (CMake, Ninja and a C++ compiler on `PATH`):
 

@@ -8,9 +8,11 @@ import android.graphics.Bitmap;
 import android.net.Uri;
 import android.os.Bundle;
 import android.os.SystemClock;
+import android.view.InputDevice;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
+import java.util.ArrayList;
 import java.util.concurrent.Callable;
 import java.util.concurrent.FutureTask;
 import java.util.concurrent.TimeUnit;
@@ -46,6 +48,79 @@ public final class TerrainCheck extends Instrumentation {
     private static void touch(View v, long down, int action, float x, float y) {
         MotionEvent e = MotionEvent.obtain(down,SystemClock.uptimeMillis(),action,x,y,0);
         try { v.dispatchTouchEvent(e); } finally { e.recycle(); }
+    }
+
+    private static void fingers(PlayDeck deck,long down,int action,String... labels) {
+        MotionEvent.PointerProperties[] pointers=new MotionEvent.PointerProperties[labels.length];
+        MotionEvent.PointerCoords[] points=new MotionEvent.PointerCoords[labels.length];
+        for (int i=0;i<labels.length;i++) {
+            ArrayList<View> found=new ArrayList<>();
+            deck.findViewsWithText(found,labels[i],View.FIND_VIEWS_WITH_TEXT);
+            PairReference.require(found.size()==1,"Missing touch control: "+labels[i]);
+            View button=found.get(0);
+            pointers[i]=new MotionEvent.PointerProperties();
+            pointers[i].id=i;
+            pointers[i].toolType=MotionEvent.TOOL_TYPE_FINGER;
+            points[i]=new MotionEvent.PointerCoords();
+            points[i].x=button.getLeft()+button.getWidth()/2f;
+            points[i].y=button.getTop()+button.getHeight()/2f;
+            points[i].pressure=1;
+        }
+        MotionEvent event=MotionEvent.obtain(down,SystemClock.uptimeMillis(),action,labels.length,pointers,points,
+                0,0,1,1,0,0,InputDevice.SOURCE_TOUCHSCREEN,0);
+        try { PairReference.require(deck.dispatchTouchEvent(event),"Touch event was not handled: "+action); }
+        finally { event.recycle(); }
+    }
+
+    // Mount the production controls above the viewer, using isolated test preferences, not the player's slot.
+    private void checkControls(Activity activity,GameFolder folder,PlaySave save) throws Exception {
+        try (NativeLevel level=folder.load("1-1",true,null);
+             PlayAudio sound=new PlayAudio(activity,folder,folder.musicTrack("1-1",false))) {
+            PlayHud hud=folder.loadHud("1-1",level);
+            String[] error={null};
+            PlayDeck deck=ui(() -> {
+                PlaySurface game=new PlaySurface(activity,level,hud,sound,"1-1",save,Runnable::run,
+                        message -> error[0]=message,p -> {},p -> {},() -> {});
+                PlayDeck view=new PlayDeck(game);
+                activity.addContentView(view,new ViewGroup.LayoutParams(-1,-1));
+                game.resumeGame();
+                return view;
+            });
+            try {
+                long deadline=SystemClock.elapsedRealtime()+5000;
+                while (!ui(() -> deck.getWidth()>0 && "1-1".equals(save.stage()))) {
+                    PairReference.require(SystemClock.elapsedRealtime()<deadline,"Game controls did not start");
+                    SystemClock.sleep(20);
+                }
+                long down=SystemClock.uptimeMillis();
+                ui(() -> {
+                    fingers(deck,down,MotionEvent.ACTION_DOWN,"Right");
+                    int index=1<<MotionEvent.ACTION_POINTER_INDEX_SHIFT;
+                    fingers(deck,down,MotionEvent.ACTION_POINTER_DOWN|index,"Right","Jump");
+                    fingers(deck,down,MotionEvent.ACTION_POINTER_UP|index,"Right","Jump");
+                    return null;
+                });
+                boolean jumped=false;
+                while (SystemClock.uptimeMillis()-down<2500) {
+                    float[] pos=ui(level::playerAnchor);
+                    if (pos[0]>-5790 && pos[1]<-95) { jumped=true; break; }
+                    SystemClock.sleep(15);
+                }
+                ui(() -> { fingers(deck,down,MotionEvent.ACTION_CANCEL,"Right"); return null; });
+                PairReference.require(jumped,"Jump did not work while Right was held");
+                SystemClock.sleep(180);
+                float[] released=ui(level::playerAnchor);
+                SystemClock.sleep(180);
+                PairReference.require(ui(level::playerAnchor)[0]==released[0],"Cancelled touch left Right held");
+                PairReference.require(error[0]==null,"Touch test: "+error[0]);
+            } finally {
+                ui(() -> {
+                    ((PlaySurface)deck.getChildAt(0)).close();
+                    ((ViewGroup)deck.getParent()).removeView(deck);
+                    return null;
+                });
+            }
+        }
     }
 
     private void checkAudio(Context ctx,GameFolder folder) throws Exception {
@@ -111,6 +186,7 @@ public final class TerrainCheck extends Instrumentation {
             final TerrainView v = found;
             PairReference.require(v!=null,"Viewer did not load the selected folder");
             if (testAudio) checkAudio(ctx,playFolder);
+            if (allCourses) checkControls(activity,playFolder,save);
             ui(() -> {
                 v.focusPair();
                 float before = v.centerX();
@@ -123,6 +199,7 @@ public final class TerrainCheck extends Instrumentation {
             });
             code = Activity.RESULT_OK;
             result.putString("result","PASS: viewer, HUD, saves, swim, ropes, damage; "+coverage+
+                    (allCourses ? "; multi-touch jump and cancel" : "")+
                     (testAudio ? "; audio start/pause/resume" : ""));
         } catch (Exception | AssertionError e) {
             result.putString("result","FAIL: "+android.util.Log.getStackTraceString(e));

@@ -1,6 +1,8 @@
 package org.alexgordon.terrain;
 
 import android.app.Activity;
+import android.app.AlertDialog;
+import android.content.DialogInterface;
 import android.content.ContentProvider;
 import android.content.ContentValues;
 import android.content.Context;
@@ -14,11 +16,14 @@ import android.os.Looper;
 import android.os.ParcelFileDescriptor;
 import android.provider.DocumentsContract;
 import android.view.MotionEvent;
+import android.view.View;
 import android.view.ViewGroup;
+import android.widget.Button;
 import java.io.File;
 import java.io.FileNotFoundException;
 import java.io.IOException;
 import java.util.Locale;
+import java.util.concurrent.TimeUnit;
 import org.junit.Test;
 import org.junit.runner.RunWith;
 import org.robolectric.Robolectric;
@@ -27,6 +32,7 @@ import org.robolectric.RuntimeEnvironment;
 import org.robolectric.Shadows;
 import org.robolectric.annotation.Config;
 import org.robolectric.annotation.GraphicsMode;
+import org.robolectric.shadows.ShadowAlertDialog;
 import static org.junit.Assert.*;
 
 @RunWith(RobolectricTestRunner.class)
@@ -38,6 +44,7 @@ public class ViewerTest {
     public static class FilesProvider extends ContentProvider {
         private File root;
         private String hiddenFile;
+        private boolean noAudio;
         @Override public boolean onCreate() {
             String data = System.getProperty("terrain.data");
             if (data == null || data.isEmpty()) throw new IllegalArgumentException("Supply -PterrainData=<data folder>");
@@ -54,6 +61,8 @@ public class ViewerTest {
             if (children == null) throw new IllegalArgumentException("Missing fixture folder: "+file(uri));
             for (File child : children) {
                 if (child.getName().equalsIgnoreCase(hiddenFile)) continue;
+                if (noAudio && ("sound".equalsIgnoreCase(child.getName()) || "music".equalsIgnoreCase(child.getName())))
+                    continue;
                 String id = "id:" + root.toPath().relativize(child.toPath()).toString();
                 c.addRow(new Object[]{id,child.getName().toUpperCase(Locale.ROOT)});
             }
@@ -74,6 +83,82 @@ public class ViewerTest {
         Bitmap pixels = Bitmap.createBitmap(view.getWidth(),view.getHeight(),Bitmap.Config.ARGB_8888);
         view.draw(new Canvas(pixels));
         return pixels;
+    }
+
+    private static View find(View root,String label) {
+        if (root instanceof Button && label.contentEquals(((Button)root).getText()) && root.isShown() && root.isEnabled())
+            return root;
+        if (root instanceof ViewGroup) {
+            ViewGroup group=(ViewGroup)root;
+            for (int i=0;i<group.getChildCount();i++) {
+                View result=find(group.getChildAt(i),label);
+                if (result!=null) return result;
+            }
+        }
+        return null;
+    }
+
+    private static Button awaitButton(Activity activity,String label) throws InterruptedException {
+        long deadline=System.nanoTime()+TimeUnit.SECONDS.toNanos(20);
+        do {
+            Shadows.shadowOf(Looper.getMainLooper()).idleFor(20,TimeUnit.MILLISECONDS);
+            View v=find(activity.getWindow().getDecorView(),label);
+            if (v!=null) return (Button)v;
+            Thread.sleep(10);
+        } while (System.nanoTime()<deadline);
+        throw new AssertionError("Did not load "+label);
+    }
+
+    private static void layoutDeck(PlayDeck deck,int width,int height) {
+        deck.measure(View.MeasureSpec.makeMeasureSpec(width,View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(height,View.MeasureSpec.EXACTLY));
+        deck.layout(0,0,width,height);
+        View game=deck.getChildAt(0);
+        for (String label:new String[]{"Left","Right","Up","Down","Boost","Jump"}) {
+            View key=find(deck,label);
+            assertNotNull(label,key);
+            assertTrue(label,key.getWidth()>=48 && key.getHeight()>=48 &&
+                    key.getLeft()>=0 && key.getTop()>=0 && key.getRight()<=width && key.getBottom()<=height);
+            assertTrue("Key covers the game: "+label,key.getTop()>=game.getBottom() ||
+                    key.getRight()<=game.getLeft() || key.getLeft()>=game.getRight());
+        }
+        if (width>height) assertEquals(4.0/3,game.getWidth()/(double)game.getHeight(),.01);
+    }
+
+    @Test public void playPauseAndContinueWithoutAudio() throws Exception {
+        Context ctx=RuntimeEnvironment.getApplication();
+        FilesProvider provider=Robolectric.buildContentProvider(FilesProvider.class).create(AUTH).get();
+        provider.noAudio=true;
+        Uri tree=DocumentsContract.buildTreeDocumentUri(AUTH,"id:");
+        ctx.getSharedPreferences(TerrainActivity.PREFS,Context.MODE_PRIVATE)
+                .edit().putString(TerrainActivity.TREE,tree.toString()).commit();
+        try (var app=Robolectric.buildActivity(TerrainActivity.class).setup()) {
+            TerrainActivity activity=app.get();
+            awaitButton(activity,"Play level 1").performClick();
+            PlayDeck deck=(PlayDeck)awaitButton(activity,"Jump").getParent();
+            layoutDeck(deck,320,496);
+            layoutDeck(deck,732,302);
+            View game=deck.getChildAt(0);
+            for (int action:new int[]{MotionEvent.ACTION_DOWN,MotionEvent.ACTION_UP}) {
+                MotionEvent e=MotionEvent.obtain(0,10,action,game.getRight()-24,game.getTop()+40,0);
+                try { assertTrue(deck.dispatchTouchEvent(e)); } finally { e.recycle(); }
+            }
+            Shadows.shadowOf(Looper.getMainLooper()).idleFor(100,TimeUnit.MILLISECONDS);
+            AlertDialog pause=ShadowAlertDialog.getLatestAlertDialog();
+            assertNotNull("MENU must accept a touch at the edge of the 48dp hitbox",pause);
+            assertTrue(pause.isShowing());
+            app.pause().resume();
+            assertTrue("Backgrounding must not dismiss the pause menu",pause.isShowing());
+            pause.getButton(DialogInterface.BUTTON_POSITIVE).performClick();
+            Shadows.shadowOf(Looper.getMainLooper()).idle();
+            assertFalse(pause.isShowing());
+            awaitButton(activity,"Viewer").performClick();
+            awaitButton(activity,"Play").performClick();
+            AlertDialog resume=ShadowAlertDialog.getLatestAlertDialog();
+            assertTrue("Continue 1-1".contentEquals(resume.getButton(DialogInterface.BUTTON_POSITIVE).getText()));
+            resume.getButton(DialogInterface.BUTTON_POSITIVE).performClick();
+            assertNotNull(awaitButton(activity,"Jump"));
+        }
     }
 
     @Test public void missingDecorationSharedWithBackgroundIsRequired() {

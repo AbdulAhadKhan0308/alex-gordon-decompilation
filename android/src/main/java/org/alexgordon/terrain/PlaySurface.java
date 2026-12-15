@@ -54,8 +54,11 @@ final class PlaySurface extends View {
     }
 
     @Override public boolean onTouchEvent(MotionEvent event) {
-        if (event.getActionMasked()==MotionEvent.ACTION_DOWN && !finished() &&
-                (event.getX()<getWidth()*686f/800 || event.getY()>getWidth()*57f/800)) return false;
+        if (event.getActionMasked()==MotionEvent.ACTION_DOWN && !finished()) {
+            float touch=48*getResources().getDisplayMetrics().density;
+            if (event.getX()<getWidth()-Math.max(touch,getWidth()*114f/800) ||
+                    event.getY()>Math.max(touch,getWidth()*57f/800)) return false;
+        }
         return super.onTouchEvent(event);
     }
 
@@ -122,7 +125,8 @@ final class PlaySurface extends View {
     private void pump() {
         if (!running || busy) return;
         if (getWidth()==0 || getHeight()==0) { postOnAnimation(pump); return; }
-        float scale=Math.max(1f,Math.max(getResources().getDisplayMetrics().density, Math.max(getWidth(),getHeight())/800f));
+        float scale=getWidth()>getHeight() ? Math.max(getWidth()/800f,getHeight()/600f) :
+                Math.max(1f,Math.max(getResources().getDisplayMetrics().density,getHeight()/800f));
         int w=(int)Math.ceil(getWidth()/scale), h=(int)Math.ceil(getHeight()/scale);
         long now=SystemClock.uptimeMillis();
         // Drop long stalls rather than injecting seconds of buffered movement after a pause.

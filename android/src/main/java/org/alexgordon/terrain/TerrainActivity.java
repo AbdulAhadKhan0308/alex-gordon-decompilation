@@ -7,7 +7,6 @@ import android.content.SharedPreferences;
 import android.net.Uri;
 import android.os.Bundle;
 import android.view.KeyEvent;
-import android.view.MotionEvent;
 import android.view.View;
 import android.widget.Button;
 import android.widget.FrameLayout;
@@ -18,7 +17,6 @@ import java.util.Collections;
 import java.util.List;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
-import java.util.function.BiConsumer;
 
 public final class TerrainActivity extends Activity {
     private static final int PICK = 1;
@@ -27,8 +25,7 @@ public final class TerrainActivity extends Activity {
     private TextView status;
     private FrameLayout display;
     private Button focus, alex;
-    private Button mode;
-    private LinearLayout controls;
+    private Button mode,choose;
     private Uri folder;
     private TerrainView terrain;
     private PlaySurface game;
@@ -43,14 +40,20 @@ public final class TerrainActivity extends Activity {
         root.setOrientation(LinearLayout.VERTICAL);
         root.setFitsSystemWindows(true);
         LinearLayout bar = new LinearLayout(this);
-        Button choose = new Button(this);
+        choose = new Button(this);
         choose.setText("Choose data folder");
         choose.setOnClickListener(v -> {
+            if (game!=null) {
+                if (!mode.isEnabled()) return;
+                game.saveNow();
+                load(folder,null,null,null);
+                return;
+            }
             Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);
             intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
             startActivityForResult(intent, PICK);
         });
-        bar.addView(choose);
+        bar.addView(choose,new LinearLayout.LayoutParams(0,-2,1));
         focus = new Button(this);
         focus.setText("Tile pair");
         focus.setEnabled(false);
@@ -66,16 +69,10 @@ public final class TerrainActivity extends Activity {
         root.addView(status);
         display = new FrameLayout(this);
         root.addView(display, new LinearLayout.LayoutParams(-1, 0, 1));
-        LinearLayout gameBar = new LinearLayout(this);
         mode = new Button(this);
         mode.setText("Play level 1");
         mode.setEnabled(false);
         mode.setOnClickListener(v -> {
-            if (game!=null) {
-                game.saveNow();
-                load(folder,null,null,null);
-                return;
-            }
             String savedStage=saveFor(folder).stage();
             if (savedStage==null) load(folder,null,GameFolder.FIRST,null);
             else new AlertDialog.Builder(this).setTitle("Saved game")
@@ -83,19 +80,7 @@ public final class TerrainActivity extends Activity {
                     .setNegativeButton("New game",(dialog,i) -> load(folder,null,GameFolder.FIRST,null))
                     .show();
         });
-        gameBar.addView(mode);
-        controls = new LinearLayout(this);
-        controls.setMotionEventSplittingEnabled(true);
-        controls.setVisibility(View.GONE);
-        addHold("Left",PlaySurface::holdLeft);
-        addHold("Right",PlaySurface::holdRight);
-        addHold("Up",PlaySurface::holdUp);
-        addHold("Down",PlaySurface::holdDown);
-        addHold("Boost",PlaySurface::holdBoost);
-        Button leap=control("Jump");
-        leap.setOnClickListener(v -> { if (game!=null) game.jump(); });
-        gameBar.addView(controls,new LinearLayout.LayoutParams(0,-2,1));
-        root.addView(gameBar);
+        root.addView(mode);
         setContentView(root);
         String saved = getSharedPreferences(PREFS, MODE_PRIVATE).getString(TREE, null);
         if (saved != null) load(Uri.parse(saved),state,null,null);
@@ -107,35 +92,11 @@ public final class TerrainActivity extends Activity {
         load(data.getData(),null,null,null);
     }
 
-    private Button control(String label) {
-        Button button=new Button(this);
-        button.setText(label);
-        button.setPadding(0,0,0,0);
-        button.setAllCaps(false);
-        button.setTextSize(12);
-        controls.addView(button,new LinearLayout.LayoutParams(0,-2,1));
-        return button;
-    }
-
-    private void addHold(String label,BiConsumer<PlaySurface,Boolean> control) {
-        Button button=control(label);
-        button.setOnTouchListener((v,e) -> {
-            if (game==null) return false;
-            int action=e.getActionMasked();
-            if (action==MotionEvent.ACTION_DOWN || action==MotionEvent.ACTION_UP || action==MotionEvent.ACTION_CANCEL) {
-                boolean held=action==MotionEvent.ACTION_DOWN;
-                control.accept(game,held);
-                button.setPressed(held);
-                if (action==MotionEvent.ACTION_UP) v.performClick();
-            }
-            return true;
-        });
-    }
-
     private void releaseLevel() {
         if (gameDialog!=null) gameDialog.dismiss();
-        if (game != null) { game.close(); display.removeView(game); game=null; }
-        if (terrain != null) { terrain.stop(); display.removeView(terrain); terrain = null; }
+        if (game != null) { game.close(); game=null; }
+        if (terrain != null) { terrain.stop(); terrain = null; }
+        display.removeAllViews();
         if (level != null) { NativeLevel old = level; worker.execute(old::close); level = null; }
         focus.setEnabled(false);
         alex.setEnabled(false);
@@ -246,8 +207,9 @@ public final class TerrainActivity extends Activity {
                     float startX = hasPlayer ? player[0] : -1344;
                     float startY = hasPlayer ? player[1] : -24;
                     mode.setEnabled(true);
-                    mode.setText(play ? "Viewer" : save.stage()!=null ? "Play" : "Play level 1");
-                    controls.setVisibility(play ? View.VISIBLE : View.GONE);
+                    mode.setVisibility(play ? View.GONE : View.VISIBLE);
+                    mode.setText(save.stage()!=null ? "Play" : "Play level 1");
+                    choose.setText(play ? "Viewer" : "Choose data folder");
                     alex.setText(play ? "Respawn" : "Alex");
                     focus.setText(play ? "Levels" : "Tile pair");
                     focus.setEnabled(true);
@@ -263,7 +225,7 @@ public final class TerrainActivity extends Activity {
                                         (p.swimming() ? "  |  Oxygen: "+p.airPermille/10+"%" :
                                          p.checkpoint==0 ? "" : "  |  Checkpoint "+p.checkpoint)),
                                 p -> complete(stage,next,p),this::pauseMenu);
-                        display.addView(game);
+                        display.addView(new PlayDeck(game));
                         alex.setEnabled(true);
                         alex.setOnClickListener(v -> game.requestRespawn());
                         status.setText("Level "+stage);
