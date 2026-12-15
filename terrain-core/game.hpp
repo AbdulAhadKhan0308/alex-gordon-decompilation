@@ -19,6 +19,7 @@ struct Objective {
     unsigned required{};
     std::vector<Secret> secrets;
     unsigned found{};
+    int notice_ticks{};
 };
 
 // Merge tick events within a render batch so a short contact isn't lost between frames.

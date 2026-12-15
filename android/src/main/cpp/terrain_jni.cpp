@@ -367,6 +367,11 @@ extern "C" JNIEXPORT jintArray JNICALL
 Java_org_alexgordon_terrain_NativeLevel_progress(JNIEnv* env, jclass, jlong handle) {
     return jni<jintArray>(env,nullptr,[&] {
         const auto& g=play(handle);
+        int defeated=0, total=0;
+        for (const auto& enemy:g.enemies.list) if (enemy.kind!=ag::Species::mine) {
+            ++total;
+            if (!enemy.active || enemy.state==16) ++defeated;
+        }
         jint values[]={jint(g.loot.coins),jint(g.loot.total_coins),jint(g.loot.stars),jint(g.loot.star_slots),
                        jint(g.loot.score),jint(g.checkpoints.current),jint(g.lives),jint(g.health),
                        jint(g.outcome),jint(std::min(g.outcome_ticks,1000000)),
@@ -374,7 +379,8 @@ Java_org_alexgordon_terrain_NativeLevel_progress(JNIEnv* env, jclass, jlong hand
                        jint(g.hero.grip),jint(g.elapsed_ticks()/100),jint(g.goal.seconds),
                        jint(g.goal.required),jint(g.loot.treasure),jint(g.goal.found),jint(g.goal.secrets.size()),
                        jint(g.hint),(g.freeze_ticks+99)/100,(g.sleep_ticks+99)/100,
-                       (g.lava_ticks+99)/100,(g.ice_ticks+99)/100,jint(scene(handle).sounds)};
+                       (g.lava_ticks+99)/100,(g.ice_ticks+99)/100,jint(scene(handle).sounds),
+                       defeated,total,g.goal.notice_ticks};
         return integers(env,values,jsize(std::size(values)));
     });
 }

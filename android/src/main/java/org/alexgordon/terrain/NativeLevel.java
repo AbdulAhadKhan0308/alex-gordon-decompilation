@@ -42,6 +42,7 @@ final class NativeLevel implements AutoCloseable {
         final int coins, totalCoins, starMask, starSlots, score, checkpoint, lives, health, outcome, outcomeTicks;
         final int airPermille, grip, seconds;
         final int limit, required, treasure, secrets, totalSecrets, hint, sounds;
+        final int defeated, totalEnemies, secretTicks;
         private final int[] values;
         Progress(int[] values) {
             this.values=values;
@@ -51,6 +52,7 @@ final class NativeLevel implements AutoCloseable {
             airPermille=values[10]; grip=values[11]; seconds=values[12];
             limit=values[13]; required=values[14]; treasure=values[15];
             secrets=values[16]; totalSecrets=values[17]; hint=values[18]; sounds=values[23];
+            defeated=values[24]; totalEnemies=values[25]; secretTicks=values[26];
         }
         int starCount() { return Integer.bitCount(starMask); }
         boolean swimming() { return airPermille>=0; }

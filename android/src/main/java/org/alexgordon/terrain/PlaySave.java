@@ -7,7 +7,7 @@ import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.util.zip.CRC32;
 
-/** One app-private checkpoint per selected folder. All writes run on the level worker. */
+/** One app-private checkpoint per folder and stage, plus the most recently played stage. */
 final class PlaySave {
     private final SharedPreferences prefs;
     private final String key;
@@ -19,6 +19,19 @@ final class PlaySave {
 
     String stage() { return prefs.getString(key,null); }
 
+    private String slot(String stage) { return key+":state:"+stage; }
+
+    boolean has(String stage) {
+        return prefs.contains(slot(stage)) || (stage.equals(stage()) && prefs.contains(key+":state"));
+    }
+
+    String label(String stage) {
+        if (!has(stage)) return stage;
+        int stars=prefs.getInt(slot(stage)+":stars",-1);
+        if (stars<0) return stage+"   Saved";
+        return stage+"   Cleared"+(stars>0 ? "   Stars: "+stars : "");
+    }
+
     void write(String stage,NativeLevel level) throws IOException {
         int[] values=level.snapshot();
         ByteBuffer data=ByteBuffer.allocate(12+values.length*4);
@@ -28,13 +41,24 @@ final class PlaySave {
         check.update(data.array(),0,data.position());
         data.putInt((int)check.getValue());
         String encoded=Base64.encodeToString(data.array(),Base64.NO_WRAP);
-        if (!prefs.edit().putString(key,stage).putString(key+":state",encoded).commit())
+        SharedPreferences.Editor change=prefs.edit();
+        String legacy=prefs.getString(key+":state",null);
+        String previous=stage();
+        if (legacy!=null && previous!=null) {
+            if (!stage.equals(previous)) change.putString(slot(previous),legacy);
+            change.remove(key+":state");
+        }
+        NativeLevel.Progress current=level.progress();
+        change.putString(key,stage).putString(slot(stage),encoded)
+                .putInt(slot(stage)+":stars",current.outcome==NativeLevel.COMPLETE ? current.starCount() : -1);
+        if (!change.commit())
             throw new IOException("Could not save level "+stage);
     }
 
     void restore(String stage,NativeLevel level) throws IOException {
-        String encoded=prefs.getString(key+":state",null);
-        if (encoded==null || !stage.equals(stage())) throw new IOException("No save for level "+stage);
+        String encoded=prefs.getString(slot(stage),null);
+        if (encoded==null && stage.equals(stage())) encoded=prefs.getString(key+":state",null);
+        if (encoded==null) throw new IOException("No save for level "+stage);
         byte[] bytes;
         try { bytes=Base64.decode(encoded,Base64.NO_WRAP); }
         catch (IllegalArgumentException e) { throw new IOException("Damaged save for "+stage,e); }

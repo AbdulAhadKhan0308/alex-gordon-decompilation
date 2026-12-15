@@ -139,14 +139,22 @@ final class PairReference {
                         require(level.progress().bonusSeconds(1)==0,"Sleep timer did not expire");
                         level.restart();
                     }
+                    boolean sawSecret=false;
                     for (int i=1;i<run.length;i++) {
                         String token=run[i];
                         Matcher m=input.matcher(token);
                         require(m.matches(),"Invalid controls at "+id+": "+token);
                         move(level,Integer.parseInt(m.group(1)),token.contains("R") ? 1 : token.contains("L") ? -1 : 0,
                                 token.contains("D") ? 1 : token.contains("U") ? -1 : 0,token.contains("J"),token.contains("B"));
+                        if (id.equals("1-9") && !sawSecret && level.progress().secrets>0) {
+                            NativeLevel.Progress notice=level.progress();
+                            require(notice.secretTicks>0 && gold(hudPixels(hud,notice),110,690,145,280)>500,
+                                    "First secret missing its announcement");
+                            sawSecret=true;
+                        }
                     }
                     NativeLevel.Progress done=level.progress();
+                    if (id.equals("1-9")) require(sawSecret && done.secrets==8,"Missing secret rooms");
                     require(done.outcome==NativeLevel.COMPLETE,id+" did not clear: "+Arrays.toString(level.playerAnchor())+
                             ", outcome "+done.outcome+", "+done.treasure+"/"+done.required+", "+done.seconds+" s");
                     if (done.required>0) {
@@ -161,7 +169,8 @@ final class PairReference {
                     NativeLevel.Progress restored=level.progress();
                     require(restored.outcome==NativeLevel.COMPLETE && restored.score==done.score &&
                             restored.lives==done.lives && restored.seconds==done.seconds &&
-                            restored.treasure==done.treasure && restored.secrets==done.secrets,
+                            restored.treasure==done.treasure && restored.secrets==done.secrets &&
+                            restored.defeated==done.defeated && restored.secretTicks==0,
                             "Completion did not survive reload at "+id);
                     hudPixels(hud,restored);
                     if (main) {
@@ -177,6 +186,13 @@ final class PairReference {
             require(pending.isEmpty(),"Missing replays: "+pending);
         }
         require(campaign==35 && challenges==10,"Unexpected campaign or challenge count: "+campaign+", "+challenges);
+        try (NativeLevel level=folder.load("5-10",true,null)) {
+            require(!"5-10".equals(save.stage()) && save.has("5-10"),"Bonus replaced the campaign slot");
+            save.restore("5-10",level);
+            NativeLevel.Progress finale=level.progress();
+            require(finale.outcome==NativeLevel.COMPLETE && finale.score==carry.score && finale.lives==carry.lives,
+                    "Bonus changed the saved campaign result");
+        }
         return "50 clears: "+campaign+" campaign, 15 bonus ("+challenges+" collection); final campaign score "+
                 carry.score+", lives "+carry.lives;
     }
@@ -405,6 +421,9 @@ final class PairReference {
         }
         while (level.progress().checkpoint==0 && tick<1340) { level.advance(1,1,false); ++tick; }
         require(level.progress().checkpoint==1 && level.playerAnchor()[1]<-513,"Airborne contact did not wake Lucky 1");
+        NativeLevel.Progress stomp=level.progress();
+        require(stomp.totalEnemies==5 && stomp.defeated==1,
+                "The first stomp should count once: "+stomp.defeated+"/"+stomp.totalEnemies);
         int points=level.advance(11,0,false);
         checkLuckyPixel(level,13,0,0); // Third frame of wake_up; hero is still left of this pixel.
         level.respawn();

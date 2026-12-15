@@ -127,7 +127,8 @@ The app needs Android 8.0+ and an `arm64-v8a` phone or `x86_64` emulator.
    restarts at the last Lucky with four hearts; the third lost life ends the game.
    Walking into the stone door at the end raises the flag, opens the crystal
    gate and shows **LEVEL COMPLETE!**. Tap the game or press Jump to see the
-   results and choose **Next** (if installed), **Replay** or **Viewer**.
+   money, collectibles, secrets, defeated enemies and elapsed time, then
+   choose **Next** (if installed), **Replay** or **Viewer**.
    Money and lives carry into the next stage. **Levels** opens the local map
    picker, including the bonus stages. In a collection challenge, collect the
    target number of treasures and visit all secret areas before time runs out.
@@ -141,12 +142,15 @@ The app needs Android 8.0+ and an `arm64-v8a` phone or `x86_64` emulator.
    at the top returns to the inspection view, where you can change folders. The original
    terrain/standing preview still works without the additional Play assets.
 6. The app saves when you reach a checkpoint, gain or lose a life, complete
-   a level, switch to Viewer or leave the app. Tap **Play**, then **Continue**
-   to return to the last checkpoint (or the stage start) with your inventory.
-   Returning after completion reopens the cleared stage so you can select
-   **Next**. **New game**, **Replay**, or choosing a stage in **Levels**
-   starts a new run in that folder's save slot. A failed challenge restarts
-   with its original time and inventory. A save cannot be loaded over
+   a level, open **MENU** or **Levels**, switch to Viewer or leave the app.
+   Tap **Play**, then **Continue** to resume the most recently played level
+   at the last checkpoint (or stage start) with your inventory. Returning
+   after completion reopens the cleared stage so you can select **Next**.
+   Each installed level has its own slot per data folder. **Levels** lists saved
+   and cleared stages; select one and tap **Continue** to return to it after
+   a bonus course. **Start level** starts that stage fresh. **New game**
+   starts at 1-1. **Replay** resets the current stage. A failed challenge
+   restarts with its original time and inventory. A save cannot be loaded over
    changed MAP/WRF files. The original game folder is never written to.
 
 The [document reader](android/src/main/java/org/alexgordon/terrain/GameFolder.java)
@@ -534,7 +538,8 @@ contact commit `0x414540`
   next consecutive stage in the same area if present.
 - The penguin guide (type 207) displays hints from `Resources.xml`, with
   mobile wording for swimming, ropes and double jumps. The game tracks
-  secret zones (212), fall zones (1126), contact hazards (206), ice, lava and
+  secret zones (212) with a brief message on first discovery, fall zones
+  (1126), contact hazards (206), ice, lava and
   temporary power-ups. Timings and contact rules are approximations.
 - On the tested installation 5-8 refers to a missing `design6/decor/cactus_4`.
   Android logs and skips absent static foreground decorations only. A missing

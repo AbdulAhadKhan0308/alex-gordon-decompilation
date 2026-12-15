@@ -15,6 +15,7 @@ import android.widget.TextView;
 import java.io.IOException;
 import java.util.Collections;
 import java.util.List;
+import java.util.Locale;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
@@ -131,17 +132,34 @@ public final class TerrainActivity extends Activity {
     }
 
     private void chooseLevel(List<String> levels) {
-        showPaused(new AlertDialog.Builder(this).setTitle("Play a local level")
-                .setItems(levels.toArray(new String[0]),(dialog,i) -> load(folder,null,levels.get(i),null)));
+        if (game==null || !mode.isEnabled() || gameDialog!=null) return;
+        game.saveNow();
+        PlaySave save=saveFor(folder);
+        String[] labels=new String[levels.size()];
+        for (int i=0;i<labels.length;i++) labels[i]=save.label(levels.get(i));
+        int selected=Math.max(0,levels.indexOf(save.stage()));
+        AlertDialog.Builder picker=new AlertDialog.Builder(this).setTitle("Play a local level")
+                .setSingleChoiceItems(labels,selected,(dialog,i) -> ((AlertDialog)dialog)
+                        .getButton(AlertDialog.BUTTON_POSITIVE).setEnabled(save.has(levels.get(i))))
+                .setPositiveButton("Continue",(dialog,i) -> load(folder,null,
+                        levels.get(((AlertDialog)dialog).getListView().getCheckedItemPosition()),null,true))
+                .setNegativeButton("Start level",(dialog,i) -> load(folder,null,
+                        levels.get(((AlertDialog)dialog).getListView().getCheckedItemPosition()),null))
+                .setNeutralButton("Cancel",null);
+        showPaused(picker);
+        gameDialog.getButton(AlertDialog.BUTTON_POSITIVE).setEnabled(save.has(levels.get(selected)));
     }
 
     private void complete(String stage,String next,NativeLevel.Progress progress) {
         if (game==null || !mode.isEnabled()) return;
         AlertDialog.Builder result=new AlertDialog.Builder(this).setTitle("Level "+stage+" complete!")
-                .setMessage("Money: "+progress.score+"\nCoins: "+progress.coins+" / "+progress.totalCoins+
+                .setMessage("Money: "+progress.score+
+                        (progress.required>0 ? "\nTreasure: "+progress.treasure+" / "+progress.required :
+                                "\nCoins: "+progress.coins+" / "+progress.totalCoins)+
                         "\nStars: "+progress.starCount()+" / "+Integer.bitCount(progress.starSlots)+
                         "\nSecrets: "+progress.secrets+" / "+progress.totalSecrets+
-                        "\nTime: "+progress.seconds+" s")
+                        "\nEnemies defeated: "+progress.defeated+" / "+progress.totalEnemies+
+                        String.format(Locale.ROOT,"\nTime: %02d:%02d",progress.seconds/60,progress.seconds%60))
                 .setNegativeButton("Replay",(dialog,which) -> game.replay())
                 .setNeutralButton("Viewer",(dialog,which) -> load(folder,null,null,null));
         if (next!=null) result.setPositiveButton("Next: "+next,(dialog,which) -> load(folder,null,next,progress));

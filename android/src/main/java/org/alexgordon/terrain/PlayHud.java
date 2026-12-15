@@ -18,6 +18,7 @@ final class PlayHud {
         Bitmap money, stars, menu, livesStrip, levelPlate, heart, oxygenBack, oxygenFill;
         Bitmap time, treasure, hintPlate, bonusBoard, bonusIcons;
         String[] hints;
+        String secretTitle, secretText;
         BitmapFont font, banner, bonusFont;
     }
     // Resources.xml level_up / game_over (FONT_STAGE); the continue line uses FONT_GENERAL. The original
@@ -123,6 +124,16 @@ final class PlayHud {
         canvas.drawBitmap(art.levelPlate,676,557,paint);            // [level]
         text(canvas,level,770-art.font.width(level),590);
         canvas.restoreToCount(saved);
+        if (p.secretTicks>0 && p.outcome==NativeLevel.PLAYING) {
+            saved=canvas.save();
+            canvas.translate(width/2f,height*.34f);
+            canvas.scale(scale*.8f,scale*.8f);
+            paint.setAlpha(Math.min(255,p.secretTicks*9));
+            art.banner.draw(canvas,paint,art.secretTitle,-art.banner.width(art.secretTitle)/2,0);
+            art.banner.draw(canvas,paint,art.secretText,-art.banner.width(art.secretText)/2,art.banner.ascent);
+            paint.setAlpha(255);
+            canvas.restoreToCount(saved);
+        }
         if (p.outcome!=NativeLevel.PLAYING) banner(canvas,width,height,scale,p);
     }
 

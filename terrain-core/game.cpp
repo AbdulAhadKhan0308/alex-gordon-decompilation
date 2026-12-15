@@ -283,7 +283,11 @@ SoundCues step_game(Game& g, Controls input) {
     auto secrets=g.goal.found;
     check_zones(g,box,crushed);
     if (g.health<health) cues.add(p.dying ? SoundCues::death : SoundCues::hit);
-    if (g.goal.found!=secrets) cues.add(SoundCues::secret);
+    if (g.goal.notice_ticks>0) --g.goal.notice_ticks;
+    if (g.goal.found!=secrets) {
+        cues.add(SoundCues::secret);
+        g.goal.notice_ticks=180;
+    }
     if (g.outcome==Game::failed) return cues;
     if (!p.dying) {
         auto marker=g.checkpoints.current;

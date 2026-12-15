@@ -3,6 +3,7 @@ package org.alexgordon.terrain;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.DialogInterface;
+import android.content.SharedPreferences;
 import android.content.ContentProvider;
 import android.content.ContentValues;
 import android.content.Context;
@@ -152,12 +153,45 @@ public class ViewerTest {
             pause.getButton(DialogInterface.BUTTON_POSITIVE).performClick();
             Shadows.shadowOf(Looper.getMainLooper()).idle();
             assertFalse(pause.isShowing());
+            awaitButton(activity,"Levels").performClick();
+            AlertDialog levels=ShadowAlertDialog.getLatestAlertDialog();
+            assertTrue(levels.getButton(DialogInterface.BUTTON_POSITIVE).isEnabled());
+            levels.getListView().performItemClick(levels.getListView().getChildAt(1),1,1);
+            assertFalse("Unsaved level cannot be continued",levels.getButton(DialogInterface.BUTTON_POSITIVE).isEnabled());
+            levels.getButton(DialogInterface.BUTTON_NEUTRAL).performClick();
+            Shadows.shadowOf(Looper.getMainLooper()).idle();
             awaitButton(activity,"Viewer").performClick();
             awaitButton(activity,"Play").performClick();
             AlertDialog resume=ShadowAlertDialog.getLatestAlertDialog();
             assertTrue("Continue 1-1".contentEquals(resume.getButton(DialogInterface.BUTTON_POSITIVE).getText()));
             resume.getButton(DialogInterface.BUTTON_POSITIVE).performClick();
             assertNotNull(awaitButton(activity,"Jump"));
+        }
+    }
+
+    @Test public void openingAnotherStageRetainsLegacyCheckpoint() throws Exception {
+        Context ctx=RuntimeEnvironment.getApplication();
+        Robolectric.buildContentProvider(FilesProvider.class).create(AUTH);
+        Uri tree=DocumentsContract.buildTreeDocumentUri(AUTH,"id:");
+        GameFolder folder=new GameFolder(ctx.getContentResolver(),tree);
+        SharedPreferences prefs=ctx.getSharedPreferences("legacy-save",Context.MODE_PRIVATE);
+        PlaySave save=new PlaySave(prefs,tree);
+        String key="play:"+tree;
+        try (NativeLevel first=folder.load("1-1",true,null)) {
+            for (int i=0;i<10;i++) first.advance(12,1,false);
+            for (int i=0;i<7;i++) first.advance(12,1,i==0);
+            assertEquals(2,first.progress().coins);
+            save.write("1-1",first);
+            String data=prefs.getString(key+":state:1-1",null);
+            prefs.edit().clear().putString(key,"1-1").putString(key+":state",data).commit();
+            try (NativeLevel second=folder.load("1-2",true,null)) {
+                save.write("1-2",second);
+            }
+            assertEquals("1-2",save.stage());
+            first.restart();
+            save.restore("1-1",first);
+            assertEquals(2,first.progress().coins);
+            assertEquals(20,first.progress().score);
         }
     }
 

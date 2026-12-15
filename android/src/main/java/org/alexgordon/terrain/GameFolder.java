@@ -226,9 +226,9 @@ final class GameFolder {
         } finally { color.recycle(); }
     }
 
-    private String[] guideText(String[] ids) throws IOException {
+    private String[] guideText(String[] ids,PlayHud.Art art,boolean secrets) throws IOException {
         String[] messages=new String[ids.length];
-        if (ids.length==0) return messages;
+        if (ids.length==0 && !secrets) return messages;
         Map<String,String> hints=new HashMap<>();
         // This distribution declares UTF-8 but includes Windows-1252 bytes in its string table.
         XmlPullParser xml=Xml.newPullParser();
@@ -239,10 +239,14 @@ final class GameFolder {
                 String message=xml.getAttributeValue(null,"text");
                 String key=xml.nextText().trim();
                 if (key.startsWith("tu_") && message!=null) hints.put(key,message);
+                if (key.equals("secret1")) art.secretTitle=message;
+                if (key.equals("secret2")) art.secretText=message;
             }
         } catch (XmlPullParserException e) {
             throw new IOException("Cannot read tutorial strings in Resources.xml",e);
         }
+        if (secrets && (art.secretTitle==null || art.secretText==null)) throw new IOException("Missing secret message");
+        hints.put("tu_jump","Press Jump to leap.");
         hints.put("tu_water","Swim with Left, Right, Up and Down. Move up to breathe.");
         hints.put("tu_water_jump","Swim up to the surface, then press Jump to leave the water.");
         hints.put("tu_water_hit","Hold Boost while swimming to defeat fish. It uses more air.");
@@ -271,9 +275,9 @@ final class GameFolder {
         art.oxygenBack=hudSprite("images/gamemenu/oxigen_empty.jpg");
         // The shipped fill mask spells oxygen differently from the colour plane.
         art.oxygenFill=hudSprite("images/gamemenu/oxigen_full.jpg","images/gamemenu/_oxygen_full");
-        art.hints=guideText(level.hints());
-        if (art.hints.length!=0) art.hintPlate=hudSprite("images/gamemenu/tutwindow.gif");
         NativeLevel.Progress progress=level.progress();
+        art.hints=guideText(level.hints(),art,progress.totalSecrets>0);
+        if (art.hints.length!=0) art.hintPlate=hudSprite("images/gamemenu/tutwindow.gif");
         if (progress.limit>0) art.time=hudSprite("images/gamemenu/time.jpg");
         if (progress.required>0) art.treasure=hudSprite("images/gamemenu/treasures.jpg");
         int[] icons=level.bonusIcons();
