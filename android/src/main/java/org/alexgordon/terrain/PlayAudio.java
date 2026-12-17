@@ -35,7 +35,7 @@ final class PlayAudio implements AutoCloseable {
         prefs=settings;
         focus=new AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN).setAudioAttributes(ATTRIBUTES)
                 .setOnAudioFocusChangeListener(this::onFocus,new Handler(Looper.getMainLooper())).build();
-        String[] keys=NativeLevel.soundKeys();
+        String[] keys=track.equals("menu") ? new String[0] : NativeLevel.soundKeys();
         samples=new int[keys.length];
         loadMusic(folder,track);
         for (int i=0;i<keys.length;i++) {

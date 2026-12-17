@@ -1,0 +1,291 @@
+package org.alexgordon.terrain;
+
+import android.content.Context;
+import android.graphics.Bitmap;
+import android.graphics.Canvas;
+import android.graphics.Color;
+import android.graphics.Paint;
+import android.graphics.Rect;
+import android.graphics.RectF;
+import android.os.SystemClock;
+import android.view.View;
+import android.view.ViewGroup;
+import android.widget.Button;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.function.Consumer;
+
+/** Scene art is in logical pixels. Keep actions as real, focusable Android controls. */
+abstract class MenuScreen extends ViewGroup {
+    final ScreenArt art;
+    final Paint paint=new Paint(Paint.ANTI_ALIAS_FLAG|Paint.FILTER_BITMAP_FLAG);
+    private final Rect source=new Rect();
+    private final RectF dest=new RectF();
+    private final long start=SystemClock.uptimeMillis();
+    float w,h,unit,left,top,right,bottom;
+
+    MenuScreen(Context context,ScreenArt art) {
+        super(context);
+        this.art=art;
+        setWillNotDraw(false);
+        setBackgroundColor(0xff135572);
+    }
+
+    final class Action extends Button {
+        private final BitmapFont font;
+        private final Bitmap sheet;
+        private final int columns;
+        private final String label;
+        private final int textWidth;
+
+        Action(String label,Bitmap sheet,int columns,BitmapFont font,Runnable click) {
+            super(MenuScreen.this.getContext());
+            this.label=label; this.sheet=sheet; this.columns=columns; this.font=font;
+            textWidth=font.width(label);
+            setText(label);
+            setAllCaps(false);
+            setBackground(null);
+            setPadding(0,0,0,0);
+            setStateListAnimator(null);
+            setOnClickListener(v -> click.run());
+            addView(this);
+        }
+
+        @Override protected void onDraw(Canvas c) {
+            int width=getWidth(),height=getHeight();
+            if (sheet!=null) {
+                int frame=columns==1 ? 0 : isPressed() ? 1 : isFocused() ? 2 : 0;
+                int sw=sheet.getWidth()/columns;
+                source.set(sw*frame,0,sw*(frame+1),sheet.getHeight());
+                dest.set(0,0,width,height);
+                c.drawBitmap(sheet,source,dest,paint);
+            }
+            if (textWidth>0) {
+                float scale=Math.min(width*.77f/textWidth,Math.min(height*.52f/font.ascent,
+                        unit*(h>900 ? 1.95f : 1.18f)));
+                int save=c.save();
+                c.translate(width*.5f,height*(isPressed() ? .53f : .48f));
+                c.scale(scale,scale);
+                font.draw(c,paint,label,-textWidth/2,font.ascent/2);
+                c.restoreToCount(save);
+            }
+            if (isFocused() || (isPressed() && sheet==null)) {
+                paint.setColor(0x55ffd366);
+                c.drawRoundRect(0,0,width,height,height/3f,height/3f,paint);
+                paint.setColor(Color.WHITE);
+            }
+        }
+    }
+
+    Action action(String id,Runnable click) {
+        ScreenArt.Piece piece=art.layout.get(id);
+        Bitmap image=art.images.get(piece.image);
+        return new Action(art.labels.getOrDefault(id,""),image,image==null ? 1 : 3,art.font,click);
+    }
+
+    void place(View v,float x,float y,float width,float height) {
+        int l=Math.round(x*unit), t=Math.round(y*unit);
+        int vw=Math.round(width*unit), vh=Math.round(height*unit);
+        v.measure(MeasureSpec.makeMeasureSpec(vw,MeasureSpec.EXACTLY),MeasureSpec.makeMeasureSpec(vh,MeasureSpec.EXACTLY));
+        v.layout(l,t,l+vw,t+vh);
+    }
+
+    @Override protected void onMeasure(int width,int height) {
+        setMeasuredDimension(MeasureSpec.getSize(width),MeasureSpec.getSize(height));
+    }
+
+    @Override protected void onLayout(boolean changed,int l,int t,int r,int b) {
+        if (r<=l || b<=t) return;
+        unit=Math.min((r-l)/800f,(b-t)/600f);
+        w=(r-l)/unit; h=(b-t)/unit;
+        left=getPaddingLeft()/unit; right=w-getPaddingRight()/unit;
+        top=getPaddingTop()/unit; bottom=h-getPaddingBottom()/unit;
+        arrange();
+    }
+
+    @Override protected void onDraw(Canvas canvas) {
+        if (unit<=0) return;
+        int save=canvas.save();
+        canvas.scale(unit,unit);
+        scene(canvas,SystemClock.uptimeMillis()-start);
+        canvas.restoreToCount(save);
+        if (isShown() && hasWindowFocus()) postInvalidateDelayed(40);
+    }
+
+    abstract void arrange();
+    abstract void scene(Canvas c,long elapsed);
+
+    void draw(Canvas c,String id,float x,float y,float width,float height) {
+        dest.set(x,y,x+width,y+height);
+        c.drawBitmap(art.images.get(id),null,dest,paint);
+    }
+
+    void piece(Canvas c,String id) {
+        ScreenArt.Piece p=art.layout.get(id);
+        draw(c,p.image,p.x,p.y,p.w,p.h);
+    }
+
+    void slice(Canvas c,String id,int from,int to,float x,float y,float width,float height) {
+        Bitmap image=art.images.get(id);
+        source.set(from,0,to,image.getHeight());
+        dest.set(x,y,x+width,y+height);
+        c.drawBitmap(image,source,dest,paint);
+    }
+
+    void centered(Canvas c,BitmapFont font,String label,float x,float y) {
+        font.draw(c,paint,label,Math.round(x)-font.width(label)/2,Math.round(y)+font.ascent/2);
+    }
+
+    static final class Home extends MenuScreen {
+        private final List<Action> actions=new ArrayList<>();
+        private final Action player;
+        private final String greeting;
+        private final String[] buttons={"btnStart","btnOptions","btnScore","btnShop","btnExit"};
+
+        Home(Context context,ScreenArt art,String name,Consumer<String> select) {
+            super(context,art);
+            greeting=art.labels.get("greeting")+" "+name;
+            for (String id:buttons) actions.add(action(id,() -> select.accept(id)));
+            player=new Action(art.labels.get("btnWelcome"),null,1,art.small,() -> select.accept("btnWelcome"));
+            player.setContentDescription(greeting+". "+player.getText());
+            setContentDescription("Main menu");
+        }
+
+        @Override void arrange() {
+            boolean tall=h>=985;
+            float zoom=tall ? Math.min(2.15f,(bottom-515)/380) : Math.min(1.25f,(bottom-top)/565);
+            float y=tall ? (bottom+510-367*zoom)/2 : top+16;
+            for (int i=0;i<actions.size();i++) {
+                ScreenArt.Piece p=art.layout.get(buttons[i]);
+                float height=(i==0 ? 95 : 65)*zoom;
+                float width=Math.abs(p.w)*zoom;
+                place(actions.get(i),tall ? (w-width)/2 : left+Math.max(0,p.x),y,width,height);
+                y+=height+(i==0 ? 12 : 0);
+            }
+            place(player,right-292,top+33,292,42);
+        }
+
+        @Override void scene(Canvas c,long t) {
+            draw(c,"sky_back",0,0,w,489);
+            draw(c,"underwater",0,450,w,h-450);
+            for (Map.Entry<String,ScreenArt.Piece> entry:art.layout.entrySet()) {
+                String id=entry.getKey();
+                ScreenArt.Piece p=entry.getValue();
+                if (id.startsWith("cloud")) {
+                    float width=Math.abs(p.w);
+                    float x=(p.x+width+t*.012f)%(w+width)-width;
+                    draw(c,p.image,x,p.y,width,p.h);
+                }
+            }
+            // Widen only the open water. Keep the chair, character and the two shorelines in register.
+            slice(c,"semiback",0,424,0,0,424,520);
+            slice(c,"semiback",424,440,424,0,w-784,520);
+            slice(c,"semiback",440,800,w-360,0,360,520);
+            slice(c,"water",0,424,0,299,424,195);
+            slice(c,"water",424,565,424,299,w-659,195);
+            slice(c,"water",565,800,w-235,299,235,195);
+            float bob=(float)Math.sin(t*.0019)*5;
+            draw(c,"wave2",0,451+bob,w,68);
+            draw(c,"wave1",0,455-bob,w,68);
+            for (Map.Entry<String,ScreenArt.Piece> entry:art.layout.entrySet()) {
+                String id=entry.getKey();
+                if (id.startsWith("palm") || id.startsWith("leaf") || id.equals("menu_palm")) {
+                    ScreenArt.Piece p=entry.getValue();
+                    draw(c,p.image,p.x+(p.x>424 ? w-800 : 0),p.y,p.w,p.h);
+                }
+            }
+            piece(c,"hero_body");
+            if (t%2900>2750) piece(c,"hero_eyes");
+            for (int i=0;i<5;i++) {
+                float x=(i*213+t*.028f)%(w+50)-50;
+                float y=528+(h-550)*(.45f+.35f*(float)Math.sin(t*.002+i));
+                draw(c,"fish_big",x,y,44,26);
+            }
+            draw(c,"welcome_board",right-292,top,292,151);
+            centered(c,art.font,greeting,right-146,top+27);
+        }
+    }
+
+    static final class Loading extends MenuScreen {
+        private final ScreenArt.Loading load;
+        private final Action ready;
+        private int percent;
+
+        Loading(Context context,ScreenArt.Loading load,Runnable next) {
+            super(context,load.art);
+            this.load=load;
+            ready=new Action("TAP TO PLAY",null,1,art.font,next);
+            ready.setVisibility(INVISIBLE);
+            setContentDescription("Loading level "+load.stage);
+        }
+
+        void progress(int value) {
+            percent=value;
+            if (value==100) {
+                ready.setVisibility(VISIBLE);
+                setContentDescription("Level "+load.stage+" ready");
+                setOnClickListener(v -> ready.performClick());
+                ready.requestFocus();
+            }
+            invalidate();
+        }
+
+        @Override void arrange() { place(ready,w*.49f-170,h*.875f-45,340,90); }
+        @Override void scene(Canvas c,long t) {
+            draw(c,"back",0,0,w,h);
+            int saved=c.save();
+            c.translate(w/2-400,(h-600)*.28f);
+            draw(c,"tutwindow",100,100,605,156);
+            if (art.images.containsKey("tip")) draw(c,"tip",116,116,124,124);
+            int lineY=178-(load.lines.size()-1)*11;
+            for (String line:load.lines) {
+                load.font.draw(c,paint,line,art.images.containsKey("tip") ? 250 : 127,lineY);
+                lineY+=22;
+            }
+            float bounce=(float)Math.abs(Math.sin(t*.005))*8;
+            c.restoreToCount(saved);
+            draw(c,"hamster",w/2-103,h*.825f-205-bounce,204,205+bounce);
+            saved=c.save();
+            c.scale(w/800,h/600);
+            c.clipRect(256,512,256+2.72f*percent,538);
+            piece(c,"sprBar");
+            c.restoreToCount(saved);
+            if (percent<100) centered(c,art.font,art.labels.get("wait"),w*.49f,h*.875f);
+        }
+    }
+
+    static final class Victory extends MenuScreen {
+        private final Action done;
+
+        Victory(Context context,ScreenArt art,Runnable next) {
+            super(context,art);
+            done=new Action("TAP TO CONTINUE",null,1,art.font,next);
+            setOnClickListener(v -> done.performClick());
+            setContentDescription("Campaign complete");
+        }
+
+        @Override void arrange() { place(done,w/2-195,bottom-78,390,78); }
+
+        @Override void scene(Canvas c,long t) {
+            float wave=(float)Math.sin(t*.002)*3;
+            draw(c,"win_back_sky",0,0,w,h*.57f);
+            draw(c,"win_back_water",0,h*.56f+wave,w,h*.44f+4);
+            for (int i=0;i<5;i++) {
+                float u=((t+520*i)%2600)/2600f;
+                float x=w*(.32f+(i*7%11)*.06f),y=h*(.09f+(i*3%7)*.048f);
+                paint.setColor(i%2==0 ? 0xffffdc6b : 0xffc6adff);
+                paint.setAlpha(Math.round(255*(1-u)));
+                for (int j=0;j<28;j++) {
+                    double a=j*Math.PI/14;
+                    float radius=(j%3==0 ? 75 : 132)*u;
+                    c.drawCircle(x+radius*(float)Math.cos(a),y+radius*(float)Math.sin(a)+60*u*u,3,paint);
+                }
+            }
+            paint.setColor(Color.WHITE);
+            float y=h*.57f-341;
+            draw(c,"island",0,y,w,516);
+            draw(c,"cats",w*.25f-103,y+301,206,144);
+        }
+    }
+}

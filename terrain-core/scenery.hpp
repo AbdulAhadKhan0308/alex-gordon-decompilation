@@ -66,6 +66,7 @@ struct SceneryGroup {
     float scroll_x, scroll_y;
     std::vector<std::string> layers;
     std::vector<ScenerySegment> segments;
+    std::optional<Rect> backdrop{};
 };
 // Consecutive layers sharing scroll factors, split around the named actor layer.
 struct Scenery {

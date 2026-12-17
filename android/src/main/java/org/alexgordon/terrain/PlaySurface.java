@@ -47,7 +47,7 @@ final class PlaySurface extends View {
         this.errors=errors; this.hud=hud; this.audio=audio; this.reportProgress=reportProgress;
         this.stage=stage; this.save=save; this.onComplete=onComplete;
         this.menu=menu;
-        paint.setFilterBitmap(false);
+        paint.setFilterBitmap(true);
         setContentDescription("Playable level "+stage);
         setOnClickListener(v -> {
             if (!running) return;
@@ -59,8 +59,9 @@ final class PlaySurface extends View {
     @Override public boolean onTouchEvent(MotionEvent event) {
         if (event.getActionMasked()==MotionEvent.ACTION_DOWN && !finished()) {
             float touch=48*getResources().getDisplayMetrics().density;
-            if (event.getX()<getWidth()-Math.max(touch,getWidth()*114f/800) ||
-                    event.getY()>Math.max(touch,getWidth()*57f/800)) return false;
+            float scale=PlayHud.scale(getWidth()-getPaddingLeft()-getPaddingRight(),getHeight()-getPaddingTop()-getPaddingBottom());
+            if (event.getX()<getWidth()-getPaddingRight()-Math.max(touch,114*scale) ||
+                    event.getY()>getPaddingTop()+Math.max(touch,57*scale)) return false;
         }
         return super.onTouchEvent(event);
     }
@@ -71,8 +72,6 @@ final class PlaySurface extends View {
         else replay();
     }
     void replay() { restart=true; }
-    boolean hasAudio() { return audio.available(); }
-    boolean hasGuideAudio() { return audio.hasGuide(); }
 
     @Override protected void onAttachedToWindow() {
         super.onAttachedToWindow();
@@ -143,9 +142,9 @@ final class PlaySurface extends View {
     private void pump() {
         if (!running || busy) return;
         if (getWidth()==0 || getHeight()==0) { postOnAnimation(pump); return; }
-        float scale=getWidth()>getHeight() ? Math.max(getWidth()/800f,getHeight()/600f) :
-                Math.max(1f,Math.max(getResources().getDisplayMetrics().density,getHeight()/800f));
-        int w=(int)Math.ceil(getWidth()/scale), h=(int)Math.ceil(getHeight()/scale);
+        float scale=Math.max(getWidth()/(float)Math.min(1200,level.mapWidth),
+                getHeight()/(float)Math.min(getWidth()>getHeight() ? 600 : 800,level.mapHeight));
+        int w=Math.max(1,Math.round(getWidth()/scale)), h=Math.max(1,Math.round(getHeight()/scale));
         long now=SystemClock.uptimeMillis();
         // Drop long stalls rather than injecting seconds of buffered movement after a pause.
         long elapsed=Math.min(120,now-clock);
@@ -217,7 +216,13 @@ final class PlaySurface extends View {
         if (frame!=null) {
             screen.set(0,0,getWidth(),getHeight());
             canvas.drawBitmap(frame,null,screen,paint);
-            if (progress!=null) hud.draw(canvas,getWidth(),getHeight(),progress);
+            if (progress!=null) {
+                int save=canvas.save();
+                canvas.translate(getPaddingLeft(),getPaddingTop());
+                hud.draw(canvas,getWidth()-getPaddingLeft()-getPaddingRight(),
+                        getHeight()-getPaddingTop()-getPaddingBottom(),progress);
+                canvas.restoreToCount(save);
+            }
         }
     }
 }

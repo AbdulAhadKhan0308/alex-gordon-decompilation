@@ -5,6 +5,7 @@ import android.app.Instrumentation;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.content.pm.ActivityInfo;
 import android.graphics.Bitmap;
 import android.net.Uri;
 import android.os.Bundle;
@@ -14,6 +15,8 @@ import android.view.KeyEvent;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.accessibility.AccessibilityNodeInfo;
+import android.widget.Button;
 import java.util.ArrayList;
 import java.util.concurrent.Callable;
 import java.util.concurrent.FutureTask;
@@ -46,6 +49,38 @@ public final class TerrainCheck extends Instrumentation {
             }
         }
         return null;
+    }
+
+    private static Button findAction(View v,String label) {
+        if (v instanceof Button && label.contentEquals(((Button)v).getText())) return (Button)v;
+        if (v instanceof ViewGroup) {
+            ViewGroup group=(ViewGroup)v;
+            for (int i=0;i<group.getChildCount();i++) {
+                Button found=findAction(group.getChildAt(i),label);
+                if (found!=null) return found;
+            }
+        }
+        return null;
+    }
+
+    private void openViewer(Activity activity) throws Exception {
+        android.app.UiAutomation automation=getUiAutomation();
+        ui(() -> {
+            Button options=findAction(activity.getWindow().getDecorView(),"OPTIONS");
+            PairReference.require(options!=null,"Expected the main menu");
+            options.performClick();
+            return null;
+        });
+        long deadline=SystemClock.elapsedRealtime()+5000;
+        do {
+            AccessibilityNodeInfo root=automation.getRootInActiveWindow();
+            if (root!=null && activity.getPackageName().contentEquals(root.getPackageName())) {
+                for (AccessibilityNodeInfo node:root.findAccessibilityNodeInfosByText("Viewer"))
+                    if (node.performAction(AccessibilityNodeInfo.ACTION_CLICK)) return;
+            }
+            SystemClock.sleep(50);
+        } while (SystemClock.elapsedRealtime()<deadline);
+        throw new AssertionError("Viewer action was not available");
     }
 
     private static void touch(View v, long down, int action, float x, float y) {
@@ -96,6 +131,7 @@ public final class TerrainCheck extends Instrumentation {
 
     // Mount the production controls above the viewer, using isolated test preferences, not the player's slot.
     private void checkControls(Activity activity,GameFolder folder,PlaySave save) throws Exception {
+        ui(() -> { activity.setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE); return null; });
         try (NativeLevel level=folder.load("1-1",true,null);
              PlayAudio sound=new PlayAudio(activity,folder,folder.musicTrack("1-1",false),
                      activity.getSharedPreferences("replay-audio",Context.MODE_PRIVATE))) {
@@ -111,10 +147,18 @@ public final class TerrainCheck extends Instrumentation {
             });
             try {
                 long deadline=SystemClock.elapsedRealtime()+5000;
-                while (!ui(() -> deck.getWidth()>0 && "1-1".equals(save.stage()))) {
+                while (!ui(() -> deck.getWidth()>deck.getHeight() && "1-1".equals(save.stage()))) {
                     PairReference.require(SystemClock.elapsedRealtime()<deadline,"Game controls did not start");
                     SystemClock.sleep(20);
                 }
+                ui(() -> {
+                    View world=deck.getChildAt(0);
+                    PairReference.require(world.getWidth()==deck.getWidth() && world.getHeight()==deck.getHeight(),
+                            "The game left empty control panels");
+                    for (int i=1;i<deck.getChildCount();i++)
+                        PairReference.require(deck.getChildAt(i).getAlpha()<1,"Opaque on-screen control");
+                    return null;
+                });
                 long down=SystemClock.uptimeMillis();
                 int index=1<<MotionEvent.ACTION_POINTER_INDEX_SHIFT;
                 ui(() -> {
@@ -256,9 +300,14 @@ public final class TerrainCheck extends Instrumentation {
             launched = activity;
             long deadline = SystemClock.elapsedRealtime()+30000;
             TerrainView found;
+            boolean checkedHome=false;
             do {
                 found = ui(() -> find(activity.getWindow().getDecorView()));
                 if (found != null) break;
+                if (!checkedHome && ui(() -> findAction(activity.getWindow().getDecorView(),"OPTIONS")!=null)) {
+                    openViewer(activity);
+                    checkedHome=true;
+                }
                 SystemClock.sleep(50);
             } while (SystemClock.elapsedRealtime()<deadline);
             final TerrainView v = found;
@@ -276,7 +325,7 @@ public final class TerrainCheck extends Instrumentation {
                 return null;
             });
             code = Activity.RESULT_OK;
-            result.putString("result","PASS: viewer, HUD, saves, swim, ropes, damage; "+coverage+
+            result.putString("result","PASS: "+(checkedHome ? "home, " : "")+"viewer, HUD, saves, swim, ropes, damage; "+coverage+
                     (testControls ? "; pad drag, multi-touch jump and cancel, gamepad events, single-pointer flick" : "")+
                     (testAudio ? "; audio start/pause/resume, opt-in guide" : ""));
         } catch (Exception | AssertionError e) {

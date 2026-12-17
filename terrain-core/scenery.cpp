@@ -212,7 +212,8 @@ void draw_caustic(Image& out, const SceneryQuad& q, const Image& img, double x0,
     double u0=(std::cos(theta)+1)*c.radius+(1-fx)*wrap((t.x+cam_x)*c.scale_u,img.w);
     double v0=(std::sin(theta)+1)*c.radius+(1-fy)*wrap((t.y+cam_y)*c.scale_v,img.h);
     const auto& tint=t.diffuse[0];
-    int xa=std::max(0,int(std::ceil(x0-0.5))), xb=std::min(out.w,int(std::ceil(x0+t.width-0.5)));
+    double width=fx==0 && t.width==800 ? std::max(out.w,800) : t.width;
+    int xa=std::max(0,int(std::ceil(x0-0.5))), xb=std::min(out.w,int(std::ceil(x0+width-0.5)));
     int ya=std::max(0,int(std::ceil(y0-0.5))), yb=std::min(out.h,int(std::ceil(y0+t.height-0.5)));
     if (xb<=xa || yb<=ya) return;
     std::vector<int> sxs(std::size_t(xb-xa));
@@ -273,6 +274,8 @@ void draw_animated(Image& out, Rect camera, const SceneryGroup& g, const Scenery
     Rect v=layer_view(g.scroll_x,g.scroll_y,camera);
     const auto& t=q.tile;
     double cx=camera.x+camera.w/2.0, cy=camera.y+camera.h/2.0;
+    bool screen_strip=g.scroll_x==0 && t.width==800 && camera.w>800;
+    double left=screen_strip ? 0 : t.x+t.ox-v.x, width=screen_strip ? camera.w : t.width;
     switch (q.type) {
         case 1105: case 1106: case 1110:
             if (actor) actor(out,v,q);
@@ -301,15 +304,15 @@ void draw_animated(Image& out, Rect camera, const SceneryGroup& g, const Scenery
             // 0x434ec0: the sea plane spans from y at the layer factor to y at the near factor (MAP 72).
             Rect near=layer_view(g.scroll_x,q.wave.near_factor,camera);
             double top=t.y+t.oy-v.y, bottom=t.y+t.oy-near.y;
-            draw_wave(out,q,load(t.sprite),t.x+t.ox-v.x,top,t.width,bottom-top,std::fmod(cx,double(load(t.sprite).w)));
+            draw_wave(out,q,load(t.sprite),left,top,width,bottom-top,std::fmod(cx,double(load(t.sprite).w)));
             break;
         }
         case 202: case 203: {
             const auto& img=load(t.sprite);
-            draw_wave(out,q,img,t.x+t.ox-v.x,t.y+t.oy-v.y,t.width,t.height,q.wave.scroll ? std::fmod(cx,double(img.w)) : 0);
+            draw_wave(out,q,img,left,t.y+t.oy-v.y,width,t.height,q.wave.scroll ? std::fmod(cx,double(img.w)) : 0);
             break;
         }
-        case 1127: draw_caustic(out,q,load(t.sprite),t.x+t.ox-v.x,t.y+t.oy-v.y,cx,g.scroll_x,g.scroll_y,cy); break;
+        case 1127: draw_caustic(out,q,load(t.sprite),left,t.y+t.oy-v.y,cx,g.scroll_x,g.scroll_y,cy); break;
         default: throw std::runtime_error("unsupported animated scenery type");
     }
 }
@@ -340,6 +343,9 @@ Scenery split_scenery(std::vector<SceneryLayer> layers, const std::string& actor
             if (animated) s.animated.push_back(std::move(q));
             else s.tiles.push_back(std::move(q.tile));
         }
+        if (groups==&result.back && groups->size()==1 && g.layers.size()==1 &&
+            (layer.name=="sky" || layer.name=="back") && !g.segments.front().tiles.empty())
+            g.backdrop=bounds(g.segments.front().tiles);
     }
     if (!found) throw std::runtime_error("missing actor layer: "+actor_layer);
     for (auto* side : {&result.back,&result.front})
@@ -373,9 +379,23 @@ void draw_scenery(Image& target, Rect camera, std::vector<SceneryGroup>& groups,
     if (target.w!=camera.w || target.h!=camera.h) throw std::runtime_error("scenery viewport mismatch");
     for (auto& g : groups) {
         auto v=layer_view(g.scroll_x,g.scroll_y,camera);
+        if (g.backdrop && (camera.w>800 || camera.h>600)) {
+            // A wide camera can look beyond the ends of the painted sky, not the playable map.
+            const auto& b=*g.backdrop;
+            if (b.w>=v.w) v.x=std::clamp(v.x,b.x,b.x+b.w-v.w);
+            if (b.h>=v.h) v.y=std::clamp(v.y,b.y,b.y+b.h-v.h);
+        }
         for (auto& s : g.segments) {
             if (!s.animated.empty()) {
                 for (const auto& q : s.animated) draw_animated(target,camera,g,q,load,actor);
+                continue;
+            }
+            if (g.scroll_x==0 && v.w>800) {
+                // The fixed water tint and gradient are screen overlays authored at 800 pixels.
+                for (auto tile:s.tiles) {
+                    if (tile.width==800) { tile.ox=v.x-tile.x; tile.width=float(v.w); }
+                    draw_tiles(target,v,{tile},load);
+                }
                 continue;
             }
             if (!s.cache) { draw_tiles(target,v,s.tiles,load); continue; }

@@ -8,6 +8,7 @@ final class NativeLevel implements AutoCloseable {
     static { System.loadLibrary("alexterrain"); }
     private long handle;
     final long mapSignature;
+    final int mapWidth,mapHeight;
 
     NativeLevel(byte[] map, byte[] wrf, GameFolder folder, boolean play, Progress previous) throws IOException {
         CRC32 crc=new CRC32();
@@ -16,6 +17,13 @@ final class NativeLevel implements AutoCloseable {
         mapSignature=crc.getValue();
         handle = open(map,wrf,folder,play,
                 previous==null ? 0 : previous.score,previous==null ? 3 : previous.lives);
+        if (play) {
+            int[] size=world(handle);
+            mapWidth=size[2];
+            mapHeight=size[3];
+        } else {
+            mapWidth=mapHeight=0;
+        }
     }
     String[] spriteKeys() throws IOException { return keys(handle); }
     void omitDecoration(String key) throws IOException { omitDecoration(handle,key); }
@@ -42,7 +50,7 @@ final class NativeLevel implements AutoCloseable {
         final int coins, totalCoins, starMask, starSlots, score, checkpoint, lives, health, outcome, outcomeTicks;
         final int airPermille, grip, seconds;
         final int limit, required, treasure, secrets, totalSecrets, hint, sounds;
-        final int defeated, totalEnemies, secretTicks;
+        final int defeated, totalEnemies, secretTicks, stageEarnings;
         private final int[] values;
         Progress(int[] values) {
             this.values=values;
@@ -53,6 +61,7 @@ final class NativeLevel implements AutoCloseable {
             limit=values[13]; required=values[14]; treasure=values[15];
             secrets=values[16]; totalSecrets=values[17]; hint=values[18]; sounds=values[23];
             defeated=values[24]; totalEnemies=values[25]; secretTicks=values[26];
+            stageEarnings=values[27];
         }
         int starCount() { return Integer.bitCount(starMask); }
         boolean swimming() { return airPermille>=0; }
@@ -66,7 +75,8 @@ final class NativeLevel implements AutoCloseable {
     void renderInto(int x, int y, int w, int h, int[] out) throws IOException { pixelsInto(handle, x, y, w, h, out); }
     @Override public void close() { dispose(handle); handle = 0; }
 
-    static native String[] campaign(byte[] world) throws IOException;
+    static native int[] route(byte[] world,GameFolder.Route target) throws IOException;
+    static native int[] tgaPixels(byte[] packed) throws IOException;
     static native String[] soundKeys() throws IOException;
     private static native long open(byte[] map, byte[] wrf, GameFolder folder, boolean play, int money, int lives)
             throws IOException;

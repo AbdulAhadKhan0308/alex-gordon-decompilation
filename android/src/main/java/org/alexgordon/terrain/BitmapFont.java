@@ -92,6 +92,20 @@ final class BitmapFont {
         return x;
     }
 
+    List<String> wrap(String text,int width) {
+        List<String> block=new ArrayList<>();
+        String line="";
+        for (String word:text.trim().split("\\s+")) {
+            String next=line.isEmpty() ? word : line+" "+word;
+            if (!line.isEmpty() && width(next)>width) {
+                block.add(line);
+                line=word;
+            } else line=next;
+        }
+        block.add(line);
+        return block;
+    }
+
     private int step(String text,int i) {
         Glyph g=glyphs.get(text.charAt(i));
         int k=i>0 ? kerning.getOrDefault(""+text.charAt(i-1)+text.charAt(i),0) : 0;

@@ -97,7 +97,6 @@ final class PairReference {
     // Each token is a tick count and optional direction, jump edge and held boost, e.g. 35RJ or 160RDB.
     static String checkRemaining(GameFolder folder,PlaySave save,NativeLevel.Progress carry,InputStream controls)
             throws Exception {
-        Pattern input=Pattern.compile("([1-9][0-9]{0,3})[LR]?[UD]?J?B?");
         int campaign=3, challenges=0;
         try (BufferedReader reader=new BufferedReader(new InputStreamReader(controls,StandardCharsets.US_ASCII))) {
             List<String> stages=folder.stages();
@@ -139,22 +138,8 @@ final class PairReference {
                         require(level.progress().bonusSeconds(1)==0,"Sleep timer did not expire");
                         level.restart();
                     }
-                    boolean sawSecret=false;
-                    for (int i=1;i<run.length;i++) {
-                        String token=run[i];
-                        Matcher m=input.matcher(token);
-                        require(m.matches(),"Invalid controls at "+id+": "+token);
-                        move(level,Integer.parseInt(m.group(1)),token.contains("R") ? 1 : token.contains("L") ? -1 : 0,
-                                token.contains("D") ? 1 : token.contains("U") ? -1 : 0,token.contains("J"),token.contains("B"));
-                        if (id.equals("1-9") && !sawSecret && level.progress().secrets>0) {
-                            NativeLevel.Progress notice=level.progress();
-                            require(notice.secretTicks>0 && gold(hudPixels(hud,notice),110,690,145,280)>500,
-                                    "First secret missing its announcement");
-                            sawSecret=true;
-                        }
-                    }
+                    replay(level,hud,run);
                     NativeLevel.Progress done=level.progress();
-                    if (id.equals("1-9")) require(sawSecret && done.secrets==8,"Missing secret rooms");
                     require(done.outcome==NativeLevel.COMPLETE,id+" did not clear: "+Arrays.toString(level.playerAnchor())+
                             ", outcome "+done.outcome+", "+done.treasure+"/"+done.required+", "+done.seconds+" s");
                     if (done.required>0) {
@@ -195,6 +180,26 @@ final class PairReference {
         }
         return "50 clears: "+campaign+" campaign, 15 bonus ("+challenges+" collection); final campaign score "+
                 carry.score+", lives "+carry.lives;
+    }
+
+    static void replay(NativeLevel level,PlayHud hud,String[] run) throws Exception {
+        String id=run[0];
+        Pattern input=Pattern.compile("([1-9][0-9]{0,3})[LR]?[UD]?J?B?");
+        boolean sawSecret=false;
+        for (int i=1;i<run.length;i++) {
+            String token=run[i];
+            Matcher m=input.matcher(token);
+            require(m.matches(),"Invalid controls at "+id+": "+token);
+            move(level,Integer.parseInt(m.group(1)),token.contains("R") ? 1 : token.contains("L") ? -1 : 0,
+                    token.contains("D") ? 1 : token.contains("U") ? -1 : 0,token.contains("J"),token.contains("B"));
+            if (id.equals("1-9") && !sawSecret && level.progress().secrets>0) {
+                NativeLevel.Progress notice=level.progress();
+                require(notice.secretTicks>0 && gold(hudPixels(hud,notice),110,690,145,280)>500,
+                        "First secret missing its announcement");
+                sawSecret=true;
+            }
+        }
+        if (id.equals("1-9")) require(sawSecret && level.progress().secrets==8,"Missing secret rooms");
     }
 
     // These runs use the same input batches as the live surface, from a fresh spawn to the actual banner.

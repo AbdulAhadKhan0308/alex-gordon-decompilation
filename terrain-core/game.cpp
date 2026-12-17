@@ -122,22 +122,41 @@ void check_zones(Game& g,Rect box,bool crushed) {
 }
 }
 
-std::vector<std::string> campaign_stages(const Bytes& world) {
+WorldRoute world_route(const Bytes& world) {
     auto map=read_map(world);
     std::set<std::pair<int,int>> ids;
+    WorldRoute route;
     for (auto b:map.instances) {
-        if (map.definitions[b.tag].tag!=211) continue;
+        auto type=map.definitions[b.tag].tag;
+        if (type!=211 && type!=200) continue;
+        detail::Reader reader(world,b.payload,b.end);
+        reader.skip(30);
+        std::string layer,hint;
+        while (!reader.done()) {
+            auto p=detail::property(reader);
+            if (p.id==51) { p.expect(9); layer=p.text; }
+            if (p.id==163) { p.expect(9); hint=p.text; }
+        }
+        if (type==200 && layer!="small_dot1") continue;
         auto props=detail::numeric_properties(world,b);
-        if (props.at(164)) continue; // Bonus challenges are not part of the main route.
+        int x=int(props.at(39))+map.width/2, y=int(props.at(40))+map.height/2;
+        if (type==200) {
+            route.dots.insert(route.dots.end(),{x,y});
+            continue;
+        }
         int area=int(props.at(160)), stage=int(props.at(161));
-        if (area<0 || stage<0 || !ids.emplace(area,stage).second)
+        if (area<0 || stage<0 || area>=99 || stage>=99 || !ids.emplace(area,stage).second)
             throw std::runtime_error("invalid or duplicate campaign stage");
+        if (hint.find_first_not_of("abcdefghijklmnopqrstuvwxyz0123456789_-")!=std::string::npos)
+            throw std::runtime_error("invalid stage hint key");
+        route.stops.push_back({area+1,stage+1,x,y,props.at(164)!=0,hint});
     }
-    if (ids.empty()) throw std::runtime_error("world map contains no campaign stages");
-    std::vector<std::string> result;
-    for (auto [area,stage]:ids)
-        result.push_back(std::to_string(area+1)+"-"+std::to_string(stage+1));
-    return result;
+    if (std::none_of(route.stops.begin(),route.stops.end(),[](const MapStop& s){return !s.bonus;}))
+        throw std::runtime_error("world map contains no campaign stages");
+    std::sort(route.stops.begin(),route.stops.end(),[](const MapStop& a,const MapStop& b){
+        return a.area==b.area ? a.stage<b.stage : a.area<b.area;
+    });
+    return route;
 }
 
 Game open_game(const Bytes& bytes, const Map& map, std::vector<Segment> lines, const LoadData& load) {

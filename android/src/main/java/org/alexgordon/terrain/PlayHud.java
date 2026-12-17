@@ -18,7 +18,7 @@ final class PlayHud {
         Bitmap money, stars, menu, livesStrip, levelPlate, heart, oxygenBack, oxygenFill;
         Bitmap time, treasure, hintPlate, bonusBoard, bonusIcons;
         String[] hints;
-        String secretTitle, secretText;
+        String secretTitle, secretText, cleared=COMPLETE;
         BitmapFont font, banner, bonusFont;
     }
     // Resources.xml level_up / game_over (FONT_STAGE); the continue line uses FONT_GENERAL. The original
@@ -36,33 +36,26 @@ final class PlayHud {
 
     PlayHud(Art art, String level) {
         this.art=art; this.level=level;
-        for (String message:art.hints) {
-            List<String> block=new ArrayList<>();
-            String line="";
-            for (String word:message.split("\\s+")) {
-                String next=line.isEmpty() ? word : line+" "+word;
-                if (!line.isEmpty() && art.font.width(next)>550) {
-                    block.add(line);
-                    line=word;
-                } else line=next;
-            }
-            block.add(line);
-            lines.add(block);
-        }
+        for (String message:art.hints) lines.add(art.font.wrap(message,550));
     }
 
     private void text(Canvas canvas,String s,int x,int baseline) { art.font.draw(canvas,paint,s,x,baseline); }
 
+    static float scale(int width,int height) { return Math.min(width/800f,height/540f); }
+
     void draw(Canvas canvas,int width,int height,NativeLevel.Progress p) {
+        if (width<=0 || height<=0) return;
         if (p.score!=lastMoney) {
             money=String.format(Locale.ROOT,"%07d",p.score);
             lastMoney=p.score;
         }
-        float scale=width/800f;
+        float scale=scale(width,height);
+        float extra=width/scale-800;
         int saved=canvas.save();
         canvas.scale(scale,scale);
         canvas.drawBitmap(art.money,0,0,paint);                     // [scores]
         text(canvas,money,45,24);
+        canvas.translate(extra/2,0);
         if (p.limit>0) {
             canvas.drawBitmap(art.time,170,0,paint);
             int remaining=Math.max(0,p.limit-p.seconds);
@@ -84,6 +77,7 @@ final class PlayHud {
             }
             text(canvas,treasure,550,50);
         }
+        canvas.translate(-extra/2,0);
         if (art.bonusIcons!=null && p.outcome==NativeLevel.PLAYING) {
             int y=50;
             for (int i=0;i<art.bonusIcons.getHeight()/32;i++) {
@@ -97,6 +91,7 @@ final class PlayHud {
                 y+=50;
             }
         }
+        canvas.translate(extra,0);
         canvas.drawBitmap(art.menu,686,0,paint);                    // mnGame sprMenu / btnMenu
         // SexyApp ButtonWidget centres the label in its 98 x 35 box at (706,9).
         int labelWidth=art.font.width("MENU");
@@ -107,20 +102,37 @@ final class PlayHud {
         canvas.translate(0,height-600*scale);
         canvas.scale(scale,scale);
         if (p.hint>=0 && p.outcome==NativeLevel.PLAYING) {
+            canvas.translate(extra/2,0);
             canvas.drawBitmap(art.hintPlate,100,375,paint);
             int y=415;
             for (String line:lines.get(p.hint)) { text(canvas,line,126,y); y+=25; }
+            canvas.translate(-extra/2,0);
         }
         canvas.drawBitmap(art.livesStrip,0,477,paint);              // [life]
+        if (extra>0) {
+            int line=canvas.save();
+            // The rope stops at x=685 where the right level plate normally begins.
+            canvas.clipRect(684,477,680+extra,600);
+            for (float x=684;x<680+extra;x+=300) {
+                int repeat=canvas.save();
+                canvas.clipRect(x,477,x+300,600);
+                canvas.drawBitmap(art.livesStrip,x-300,477,paint);
+                canvas.restoreToCount(repeat);
+            }
+            canvas.restoreToCount(line);
+        }
         text(canvas,"x"+p.lives,75,572);
         for (int i=0;i<p.health;i++) canvas.drawBitmap(art.heart,132+17*i,561,paint); // [hit]
         if (p.swimming()) {
+            canvas.translate(extra/2,0);
             canvas.drawBitmap(art.oxygenBack,230,544,paint);
             int bar=canvas.save();
             canvas.clipRect(278,570,278+art.oxygenFill.getWidth()*p.airPermille/1000,570+art.oxygenFill.getHeight());
             canvas.drawBitmap(art.oxygenFill,278,570,paint);
             canvas.restoreToCount(bar);
+            canvas.translate(-extra/2,0);
         }
+        canvas.translate(extra,0);
         canvas.drawBitmap(art.levelPlate,676,557,paint);            // [level]
         text(canvas,level,770-art.font.width(level),590);
         canvas.restoreToCount(saved);
@@ -139,7 +151,7 @@ final class PlayHud {
 
     // Footage 5:16 (800 x 600): headline centred on x 400 with its baseline at 304; the continue line at 326.
     private void banner(Canvas canvas,int width,int height,float scale,NativeLevel.Progress p) {
-        String headline=p.outcome==NativeLevel.COMPLETE ? COMPLETE :
+        String headline=p.outcome==NativeLevel.COMPLETE ? art.cleared :
                 p.outcome==NativeLevel.FAILED ? "TRY AGAIN!" : GAME_OVER;
         float t=Math.min(1f,p.outcomeTicks/(float)ZOOM_TICKS), grow=1+(1-t)*(1-t);
         int saved=canvas.save();

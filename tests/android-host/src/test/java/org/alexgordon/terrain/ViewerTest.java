@@ -119,19 +119,42 @@ public class ViewerTest {
                 View.MeasureSpec.makeMeasureSpec(height,View.MeasureSpec.EXACTLY));
         deck.layout(0,0,width,height);
         View game=deck.getChildAt(0);
+        assertTrue("World must fill every pixel of the deck",game.getLeft()==0 && game.getTop()==0 &&
+                game.getRight()==width && game.getBottom()==height);
         for (String label:new String[]{"Movement pad","Boost","Jump"}) {
             View key=find(deck,label);
             assertNotNull(label,key);
             assertTrue(label,key.getWidth()>=48 && key.getHeight()>=48 &&
                     key.getLeft()>=0 && key.getTop()>=0 && key.getRight()<=width && key.getBottom()<=height);
-            assertTrue("Key covers the game: "+label,key.getTop()>=game.getBottom() ||
-                    key.getRight()<=game.getLeft() || key.getLeft()>=game.getRight());
+            assertTrue("Opaque or missing overlay: "+label,key.getAlpha()>0 && key.getAlpha()<1);
         }
         View pad=find(deck,"Movement pad"), jump=find(deck,"Jump"), boost=find(deck,"Boost");
         assertTrue("Movement area must be reachable with the left thumb",pad.getWidth()>=96 && pad.getRight()<=width/2);
         assertTrue("Jump must stay on the opposite side",jump.getLeft()>=width/2 && jump.getWidth()>=60);
         assertTrue("Boost overlaps Jump",boost.getBottom()<=jump.getTop() || boost.getRight()<=jump.getLeft());
-        if (width>height) assertEquals(4.0/3,game.getWidth()/(double)game.getHeight(),.01);
+        deck.showControls(false);
+        assertEquals(View.INVISIBLE,pad.getVisibility());
+        assertEquals(View.INVISIBLE,jump.getVisibility());
+        deck.showControls(true);
+    }
+
+    private static void select(AlertDialog dialog,String label) {
+        android.widget.ListView list=dialog.getListView();
+        for (int i=0;i<list.getCount();i++) {
+            if (label.equals(list.getItemAtPosition(i))) {
+                list.performItemClick(list.getChildAt(i),i,i);
+                Shadows.shadowOf(Looper.getMainLooper()).idle();
+                return;
+            }
+        }
+        fail("Could not find menu item "+label);
+    }
+
+    private static AlertDialog pause(Activity activity) {
+        activity.dispatchKeyEvent(TerrainCheck.button(KeyEvent.KEYCODE_BUTTON_START,KeyEvent.ACTION_DOWN));
+        AlertDialog dialog=ShadowAlertDialog.getLatestAlertDialog();
+        assertTrue(dialog.isShowing());
+        return dialog;
     }
 
     @Test public void stickHatAndKeysShareMovementWithoutSticking() {
@@ -181,8 +204,12 @@ public class ViewerTest {
                 .edit().putString(TerrainActivity.TREE,tree.toString()).commit();
         try (var app=Robolectric.buildActivity(TerrainActivity.class).setup()) {
             TerrainActivity activity=app.get();
-            awaitButton(activity,"Play level 1").performClick();
+            awaitButton(activity,"PLAY").performClick();
+            awaitButton(activity,"SKIP").performClick();
+            awaitButton(activity,"TAP TO PLAY").performClick();
+            awaitButton(activity,"SKIP").performClick();
             PlayDeck deck=(PlayDeck)awaitButton(activity,"Jump").getParent();
+            layoutDeck(deck,2340,1080);
             layoutDeck(deck,320,496);
             PlaySurface game=(PlaySurface)deck.getChildAt(0);
             long down=SystemClock.uptimeMillis();
@@ -216,21 +243,22 @@ public class ViewerTest {
             assertTrue(pause.isShowing());
             app.pause().resume();
             assertTrue("Backgrounding must not dismiss the pause menu",pause.isShowing());
-            pause.getButton(DialogInterface.BUTTON_POSITIVE).performClick();
-            Shadows.shadowOf(Looper.getMainLooper()).idle();
+            select(pause,"Resume");
             assertFalse(pause.isShowing());
-            awaitButton(activity,"Levels").performClick();
+            select(pause(activity),"Levels");
             AlertDialog levels=ShadowAlertDialog.getLatestAlertDialog();
             assertTrue(levels.getButton(DialogInterface.BUTTON_POSITIVE).isEnabled());
             levels.getListView().performItemClick(levels.getListView().getChildAt(1),1,1);
             assertFalse("Unsaved level cannot be continued",levels.getButton(DialogInterface.BUTTON_POSITIVE).isEnabled());
             levels.getButton(DialogInterface.BUTTON_NEUTRAL).performClick();
             Shadows.shadowOf(Looper.getMainLooper()).idle();
-            awaitButton(activity,"Viewer").performClick();
-            awaitButton(activity,"Play").performClick();
+            select(pause(activity),"Viewer");
+            awaitButton(activity,"Home").performClick();
+            awaitButton(activity,"PLAY").performClick();
             AlertDialog resume=ShadowAlertDialog.getLatestAlertDialog();
             assertTrue("Continue 1-1".contentEquals(resume.getButton(DialogInterface.BUTTON_POSITIVE).getText()));
             resume.getButton(DialogInterface.BUTTON_POSITIVE).performClick();
+            awaitButton(activity,"TAP TO PLAY").performClick();
             assertNotNull(awaitButton(activity,"Jump"));
         }
     }
@@ -258,6 +286,70 @@ public class ViewerTest {
             save.restore("1-1",first);
             assertEquals(2,first.progress().coins);
             assertEquals(20,first.progress().score);
+        }
+    }
+
+    @Test public void localStoryAndTravel() throws Exception {
+        Context ctx=RuntimeEnvironment.getApplication();
+        Robolectric.buildContentProvider(FilesProvider.class).create(AUTH);
+        Uri tree=DocumentsContract.buildTreeDocumentUri(AUTH,"id:");
+        GameFolder folder=new GameFolder(ctx.getContentResolver(),tree);
+        org.junit.Assume.assumeTrue(folder.has("story/scene_0.ini") && folder.stages().size()==50);
+        StoryScreen.Reel opening=StoryScreen.opening(folder);
+        assertEquals("Opening includes the illustrated scenes, not only text",21,opening.ends.size());
+        assertTrue(opening.duration>80000);
+        StoryScreen.Reel ending=StoryScreen.ending(folder);
+        assertEquals(7,ending.ends.size());
+        assertNotNull("Missing victory artwork",ending.victory);
+        assertEquals("Each stage supplies its own load tip","tu_vertical_rope",folder.route().stops.get("1-2").hint);
+        for (int i=1;i<=5;i++) {
+            String stage=i+"-1";
+            ScreenArt.Loading loading=new ScreenArt.Loading(folder,stage);
+            assertFalse(loading.lines.isEmpty());
+            assertNotNull(loading.art.images.get("tip"));
+            try (NativeLevel level=folder.load(stage,true,null)) {
+                StoryScreen.Reel conversation=StoryScreen.conversation(folder,stage,level);
+                assertNotNull("Missing level dialogue "+stage,conversation);
+                assertTrue(conversation.ends.size()>=4);
+                assertEquals("Dialogue must not advance gameplay",0,level.progress().seconds);
+            }
+        }
+        try (NativeLevel level=folder.load("1-2",true,null)) {
+            assertNull(StoryScreen.conversation(folder,"1-2",level));
+        }
+        assertNotNull(ScreenArt.map(folder).images.get("point_enable"));
+    }
+
+    @Test public void clearedCourseFundsOneIslandPerPlayer() throws Exception {
+        Context ctx=RuntimeEnvironment.getApplication();
+        Robolectric.buildContentProvider(FilesProvider.class).create(AUTH);
+        Uri tree=DocumentsContract.buildTreeDocumentUri(AUTH,"id:");
+        GameFolder folder=new GameFolder(ctx.getContentResolver(),tree);
+        org.junit.Assume.assumeTrue(folder.has("maps/map1-9.map") && folder.has("shop/land.jpg"));
+        SharedPreferences prefs=ctx.getSharedPreferences("island-test",Context.MODE_PRIVATE);
+        PlaySave save=new PlaySave(prefs,tree);
+        assertThrows(IOException.class,() -> save.buy("home",0));
+        try (NativeLevel level=folder.load("1-9",true,null);
+             java.io.BufferedReader reader=new java.io.BufferedReader(new java.io.InputStreamReader(
+                     ViewerTest.class.getResourceAsStream("/courses.txt"),java.nio.charset.StandardCharsets.US_ASCII))) {
+            String run=reader.lines().filter(s -> s.startsWith("1-9 ")).findFirst().orElseThrow();
+            PairReference.replay(level,folder.loadHud("1-9",level),run.split(" "));
+            assertEquals(NativeLevel.COMPLETE,level.progress().outcome);
+            int earned=level.progress().score;
+            save.write("1-9",level);
+            save.buy("home",0);
+            assertThrows(IOException.class,() -> save.buy("home",0));
+            level.restart();
+            save.restore("1-9",level);
+            save.write("1-9",level);
+            PlaySave reloaded=new PlaySave(prefs,tree);
+            assertEquals(earned-PlaySave.PRICE,reloaded.balance());
+            assertEquals(1,reloaded.upgrade("home"));
+            assertNotNull(ScreenArt.island(folder,reloaded).images.get("home01"));
+            PlaySave second=new PlaySave(prefs,tree,1);
+            assertFalse(second.has("1-9"));
+            assertEquals(0,second.balance());
+            assertEquals(0,second.upgrade("home"));
         }
     }
 

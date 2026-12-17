@@ -175,9 +175,29 @@ Java_org_alexgordon_terrain_NativeLevel_keys(JNIEnv* env, jclass, jlong handle) 
     return jni<jobjectArray>(env,nullptr,[&] { return strings_of(env,scene(handle).keys); });
 }
 
-extern "C" JNIEXPORT jobjectArray JNICALL
-Java_org_alexgordon_terrain_NativeLevel_campaign(JNIEnv* env, jclass, jbyteArray world) {
-    return jni<jobjectArray>(env,nullptr,[&] { return strings_of(env,ag::campaign_stages(bytes(env,world))); });
+extern "C" JNIEXPORT jintArray JNICALL
+Java_org_alexgordon_terrain_NativeLevel_route(JNIEnv* env, jclass, jbyteArray world, jobject target) {
+    return jni<jintArray>(env,nullptr,[&] {
+        auto route=ag::world_route(bytes(env,world));
+        auto type=env->GetObjectClass(target);
+        if (!type) return jintArray(nullptr);
+        auto add=env->GetMethodID(type,"add","(IIIIZLjava/lang/String;)V");
+        if (!add) return jintArray(nullptr);
+        for (const auto& stop:route.stops) {
+            auto hint=env->NewStringUTF(stop.hint.c_str());
+            if (!hint) return jintArray(nullptr);
+            env->CallVoidMethod(target,add,stop.area,stop.stage,stop.x,stop.y,stop.bonus,hint);
+            env->DeleteLocalRef(hint);
+            if (env->ExceptionCheck()) return jintArray(nullptr);
+        }
+        std::vector<jint> dots(route.dots.begin(),route.dots.end());
+        return integers(env,dots.data(),jsize(dots.size()));
+    });
+}
+
+extern "C" JNIEXPORT jintArray JNICALL
+Java_org_alexgordon_terrain_NativeLevel_tgaPixels(JNIEnv* env, jclass, jbyteArray packed) {
+    return jni<jintArray>(env,nullptr,[&] { return pixels_of(env,ag::decode_tga(bytes(env,packed))); });
 }
 
 extern "C" JNIEXPORT jobjectArray JNICALL
@@ -380,7 +400,7 @@ Java_org_alexgordon_terrain_NativeLevel_progress(JNIEnv* env, jclass, jlong hand
                        jint(g.goal.required),jint(g.loot.treasure),jint(g.goal.found),jint(g.goal.secrets.size()),
                        jint(g.hint),(g.freeze_ticks+99)/100,(g.sleep_ticks+99)/100,
                        (g.lava_ticks+99)/100,(g.ice_ticks+99)/100,jint(scene(handle).sounds),
-                       defeated,total,g.goal.notice_ticks};
+                       defeated,total,g.goal.notice_ticks,jint(g.loot.score-scene(handle).start->loot.score)};
         return integers(env,values,jsize(std::size(values)));
     });
 }

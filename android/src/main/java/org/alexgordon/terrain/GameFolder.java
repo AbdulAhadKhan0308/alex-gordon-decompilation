@@ -8,23 +8,19 @@ import android.graphics.BitmapFactory;
 import android.net.Uri;
 import android.provider.DocumentsContract;
 import android.provider.DocumentsContract.Document;
-import android.util.Xml;
 import android.util.Log;
-import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.util.ArrayList;
-import java.util.Arrays;
-import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.function.IntConsumer;
 import java.util.regex.Pattern;
-import org.xmlpull.v1.XmlPullParser;
-import org.xmlpull.v1.XmlPullParserException;
 
 /** Only reads the user-selected tree; document IDs are opaque and not filesystem paths. */
 final class GameFolder {
@@ -33,7 +29,30 @@ final class GameFolder {
     private final ContentResolver resolver;
     private final Uri tree;
     private final Map<String, Map<String, String>> directories = new HashMap<>();
-    private List<String> campaign;
+    private Route route;
+    private ScreenArt.Book book;
+
+    static final class Stop {
+        final String id,hint;
+        final int x,y;
+        final boolean bonus;
+        Stop(String id,int x,int y,boolean bonus,String hint) {
+            this.id=id; this.x=x; this.y=y; this.bonus=bonus; this.hint=hint;
+        }
+    }
+
+    static final class Route {
+        final List<String> main=new ArrayList<>();
+        final Map<String,Stop> stops=new LinkedHashMap<>();
+        int[] dots=new int[0];
+
+        // Called in numeric stage order by NativeLevel.route.
+        private void add(int area,int stage,int x,int y,boolean bonus,String hint) {
+            String id=area+"-"+stage;
+            if (!bonus) main.add(id);
+            stops.put(id,new Stop(id,x,y,bonus,hint));
+        }
+    }
 
     GameFolder(ContentResolver resolver, Uri tree) {
         this.resolver = resolver;
@@ -73,6 +92,20 @@ final class GameFolder {
         return DocumentsContract.buildDocumentUriUsingTree(tree, id);
     }
 
+    boolean has(String path) throws IOException {
+        String id=DocumentsContract.getTreeDocumentId(tree);
+        for (String part:path.split("/")) {
+            id=children(id).get(part);
+            if (id==null) return false;
+        }
+        return true;
+    }
+
+    ScreenArt.Book book() throws IOException {
+        if (book==null) book=new ScreenArt.Book(read("resources.xml",false));
+        return book;
+    }
+
     AssetFileDescriptor audio(String directory,String name) throws IOException {
         if (!children(DocumentsContract.getTreeDocumentId(tree)).containsKey(directory)) return null;
         String path=directory+"/"+name+".ogg";
@@ -87,7 +120,7 @@ final class GameFolder {
     }
 
     // Also called synchronously by NativeLevel.open for the descriptors used by this map.
-    private byte[] read(String path, boolean optional) throws IOException {
+    byte[] read(String path, boolean optional) throws IOException {
         Uri uri=document(path,optional);
         if (uri==null) return null;
         try (InputStream in = resolver.openInputStream(uri)) {
@@ -122,22 +155,24 @@ final class GameFolder {
         return levels;
     }
 
-    private List<String> campaign() throws IOException {
-        if (campaign==null) {
+    Route route() throws IOException {
+        if (route==null) {
             byte[] world=read("maps/map.map",true);
-            campaign=world==null ? Collections.emptyList() : Arrays.asList(NativeLevel.campaign(world));
+            Route result=new Route();
+            if (world!=null) result.dots=NativeLevel.route(world,result);
+            route=result;
         }
-        return campaign;
+        return route;
     }
 
     String musicTrack(String id,boolean timed) throws IOException {
-        List<String> main=campaign();
+        List<String> main=route().main;
         boolean bonus=main.isEmpty() ? timed : !main.contains(id);
         return bonus ? "bonus" : "theme"+id.substring(0,id.indexOf('-'));
     }
 
     String next(String id, List<String> available) throws IOException {
-        List<String> main=campaign();
+        List<String> main=route().main;
         String next;
         if (main.isEmpty()) {
             int dash=id.indexOf('-');
@@ -158,6 +193,15 @@ final class GameFolder {
     private Bitmap decode(String path) throws IOException { return decode(read(path,false),path); }
 
     private static Bitmap decode(byte[] data, String path) throws IOException {
+        if (path.endsWith(".tga")) {
+            if (data.length<18) throw new IOException("Truncated TGA: "+path);
+            int width=(data[12]&255)+((data[13]&255)<<8),height=(data[14]&255)+((data[15]&255)<<8);
+            if (width==0 || height==0 || (long)width*height>4*1024*1024)
+                throw new IOException("Invalid TGA dimensions: "+path);
+            Bitmap image=Bitmap.createBitmap(NativeLevel.tgaPixels(data),width,height,Bitmap.Config.ARGB_8888);
+            image.setDensity(Bitmap.DENSITY_NONE);
+            return image;
+        }
         BitmapFactory.Options opts=new BitmapFactory.Options();
         opts.inJustDecodeBounds=true;
         BitmapFactory.decodeByteArray(data,0,data.length,opts);
@@ -171,21 +215,40 @@ final class GameFolder {
         return bitmap;
     }
 
-    // Interface sprites have a grayscale companion `_name` (GIF or JPEG, not always the colour's format).
-    private Bitmap hudSprite(String path) throws IOException {
-        return hudSprite(path,maskPath(path.substring(0,path.lastIndexOf('.'))));
+    BitmapFont font(String id) throws IOException {
+        String stem="images/font/"+id;
+        return new BitmapFont(read(stem+".txt",false),hudSprite(stem+".gif"));
     }
 
-    private Bitmap hudSprite(String path,String stem) throws IOException {
+    // Some menu and story descriptions use a logical extension, not the on-disk one.
+    Bitmap picture(String stem) throws IOException {
+        if (!stem.matches("[a-z0-9_-]+(/[a-z0-9_-]+)+")) throw new IOException("Invalid image key: "+stem);
+        for (String ext:new String[]{".jpg",".gif",".tga"}) {
+            if (has(stem+ext)) return sprite(stem+ext,maskPath(stem),false);
+        }
+        throw new IOException("Missing image: "+stem);
+    }
+
+    private Bitmap hudSprite(String path) throws IOException {
+        return sprite(path,maskPath(path.substring(0,path.lastIndexOf('.'))),true);
+    }
+
+    private Bitmap sprite(String path,String stem,boolean requiredMask) throws IOException {
         Bitmap color=decode(path);
+        boolean keepColor=false;
         try {
             String found=null;
             byte[] bytes=null;
-            for (String ext : new String[]{path.substring(path.lastIndexOf('.')),".gif",".jpg"}) {
+            for (String ext : new String[]{".gif",".jpg",".tga"}) {
                 bytes=read(stem+ext,true);
                 if (bytes!=null) { found=stem+ext; break; }
             }
-            if (bytes==null) throw new IOException("Missing mask for "+path);
+            if (bytes==null) {
+                if (requiredMask) throw new IOException("Missing mask for "+path);
+                keepColor=true;
+                color.setDensity(Bitmap.DENSITY_NONE);
+                return color;
+            }
             Bitmap mask=decode(bytes,found);
             try {
                 int w=color.getWidth(), h=color.getHeight();
@@ -200,7 +263,7 @@ final class GameFolder {
                 result.setDensity(Bitmap.DENSITY_NONE);
                 return result;
             } finally { mask.recycle(); }
-        } finally { color.recycle(); }
+        } finally { if (!keepColor) color.recycle(); }
     }
 
     // Effect sprites (rock chips, dust, rays) are GIFs; an optional grayscale `_name.gif` holds the alpha.
@@ -229,23 +292,15 @@ final class GameFolder {
     private String[] guideText(String[] ids,PlayHud.Art art,boolean secrets) throws IOException {
         String[] messages=new String[ids.length];
         if (ids.length==0 && !secrets) return messages;
-        Map<String,String> hints=new HashMap<>();
-        // This distribution declares UTF-8 but includes Windows-1252 bytes in its string table.
-        XmlPullParser xml=Xml.newPullParser();
-        try {
-            xml.setInput(new ByteArrayInputStream(read("resources.xml",false)),"windows-1252");
-            for (int tag=xml.next();tag!=XmlPullParser.END_DOCUMENT;tag=xml.next()) {
-                if (tag!=XmlPullParser.START_TAG || !"STRING_MODULE".equals(xml.getName())) continue;
-                String message=xml.getAttributeValue(null,"text");
-                String key=xml.nextText().trim();
-                if (key.startsWith("tu_") && message!=null) hints.put(key,message);
-                if (key.equals("secret1")) art.secretTitle=message;
-                if (key.equals("secret2")) art.secretText=message;
-            }
-        } catch (XmlPullParserException e) {
-            throw new IOException("Cannot read tutorial strings in Resources.xml",e);
+        if (secrets) {
+            art.secretTitle=book().text("secret1");
+            art.secretText=book().text("secret2");
         }
-        if (secrets && (art.secretTitle==null || art.secretText==null)) throw new IOException("Missing secret message");
+        for (int i=0;i<ids.length;i++) messages[i]=book().text(ids[i]);
+        return messages;
+    }
+
+    static void mobileHints(Map<String,String> hints) {
         hints.put("tu_jump","Press Jump to leap.");
         hints.put("tu_water","Swim with Left, Right, Up and Down. Move up to breathe.");
         hints.put("tu_water_jump","Swim up to the surface, then press Jump to leave the water.");
@@ -257,11 +312,6 @@ final class GameFolder {
         hints.put("tu_doublejump","Press Jump a second time in the air for extra height.");
         hints.put("tu_rotate","Jump into a rotating barrel. Press Jump again when it points the way you want to go.");
         hints.put("tu_dog","Hold Boost on the ground to tiptoe past a sleeping guard.");
-        for (int i=0;i<ids.length;i++) {
-            messages[i]=hints.get(ids[i]);
-            if (messages[i]==null) throw new IOException("Missing hint: "+ids[i]);
-        }
-        return messages;
     }
 
     PlayHud loadHud(String stage,NativeLevel level) throws IOException {
@@ -274,8 +324,10 @@ final class GameFolder {
         art.heart=hudSprite("images/gamemenu/heart.gif");
         art.oxygenBack=hudSprite("images/gamemenu/oxigen_empty.jpg");
         // The shipped fill mask spells oxygen differently from the colour plane.
-        art.oxygenFill=hudSprite("images/gamemenu/oxigen_full.jpg","images/gamemenu/_oxygen_full");
+        art.oxygenFill=sprite("images/gamemenu/oxigen_full.jpg","images/gamemenu/_oxygen_full",true);
         NativeLevel.Progress progress=level.progress();
+        List<String> main=route().main;
+        if (!main.isEmpty() && stage.equals(main.get(main.size()-1))) art.cleared=book().text("game_win");
         art.hints=guideText(level.hints(),art,progress.totalSecrets>0);
         if (art.hints.length!=0) art.hintPlate=hudSprite("images/gamemenu/tutwindow.gif");
         if (progress.limit>0) art.time=hudSprite("images/gamemenu/time.jpg");
@@ -284,14 +336,18 @@ final class GameFolder {
         if (icons.length!=0) {
             art.bonusIcons=Bitmap.createBitmap(icons,32,icons.length/32,Bitmap.Config.ARGB_8888);
             art.bonusBoard=hudSprite("images/gamemenu/bonus_board.jpg");
-            art.bonusFont=new BitmapFont(read("images/font/stage_name.txt",false),hudSprite("images/font/stage_name.gif"));
+            art.bonusFont=font("stage_name");
         }
-        art.font=new BitmapFont(read("images/font/posterbodonibt.txt",false),hudSprite("images/font/posterbodonibt.gif"));
-        art.banner=new BitmapFont(read("images/font/stage.txt",false),hudSprite("images/font/stage.gif"));
+        art.font=font("posterbodonibt");
+        art.banner=font("stage");
         return new PlayHud(art,stage);
     }
 
     NativeLevel load(String stage,boolean play,NativeLevel.Progress previous) throws IOException {
+        return load(stage,play,previous,null);
+    }
+
+    NativeLevel load(String stage,boolean play,NativeLevel.Progress previous,IntConsumer progress) throws IOException {
         if (!STAGE.matcher(stage).matches()) throw new IOException("Invalid stage: "+stage);
         String stem="maps/map"+stage;
         byte[] map = read(stem+".map", false);
@@ -299,7 +355,14 @@ final class GameFolder {
         NativeLevel level = new NativeLevel(map,wrf,this,play,previous);
         boolean complete = false;
         try {
-            for (String key : level.spriteKeys()) {
+            String[] keys=level.spriteKeys();
+            int percent=0;
+            for (int i=0;i<keys.length;i++) {
+                if (progress!=null && 90*i/keys.length>=percent+2) {
+                    percent=90*i/keys.length;
+                    progress.accept(percent);
+                }
+                String key=keys[i];
                 byte[] mask = read(maskPath(key + ".tga"),
                         !key.startsWith("objects/hero/") && !key.startsWith("objects/bonus/") &&
                         !key.startsWith("objects/checkpoint/") && !key.startsWith("objects/turtle/"));

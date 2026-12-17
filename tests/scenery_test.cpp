@@ -59,6 +59,18 @@ void synthetic() {
     check(same(layer_view(0,0,camera),{-400,-300,800,600}), "factor 0 must stay screen-fixed around the origin");
     check(same(layer_view(0.2f,0.2f,camera),{-300,-200,800,600}), "parallax must scale the camera center");
 
+    auto wide=split_scenery({{"back",.1f,.1f,false,{still(-866,-300,1600,600)}},
+                             {"gradient",0,1,false,{still(-401,0,800,10)}},
+                             {"player",1,1,false,{}}},"player");
+    Image fill(1,1),phone(1200,554);
+    fill.pixels[0]={10,50,80,255};
+    draw_scenery(phone,{-5000,-277,1200,554},wide.back,[&](const std::string&) -> const Image& {return fill;});
+    check(phone.pixels.front().a==255 && phone.pixels.back().a==255,"wide camera exposes the edge of the distant sky");
+    fill.pixels[0]={50,0,180,255};
+    draw_scenery(phone,{-5000,-277,1200,554},wide.back,[&](const std::string&) -> const Image& {return fill;});
+    check(phone.pixels[277*1200].b==180 && phone.pixels[278*1200-1].b==180,
+          "screen-space water tint must reach both sides on a wide phone");
+
     // A 2x1 strip rotated +90 degrees about its anchor turns counter-clockwise on a y-down screen.
     Image strip(2,1);
     strip.pixels[0]={200,0,0,255};

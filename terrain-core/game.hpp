@@ -65,7 +65,16 @@ struct Game {
     int elapsed_ticks() const { return int(ticks-outcome_ticks); }
 };
 
-std::vector<std::string> campaign_stages(const Bytes& world);
+struct MapStop {
+    int area, stage, x, y;
+    bool bonus;
+    std::string hint;
+};
+struct WorldRoute {
+    std::vector<MapStop> stops;
+    std::vector<int> dots;
+};
+WorldRoute world_route(const Bytes& world);
 Game open_game(const Bytes& map_bytes, const Map& map, std::vector<Segment> lines, const LoadData& load);
 std::vector<std::string> game_sprite_keys(const Game& game);
 // Player, turtles and their contacts, camera, Lucky, coins, the exit and scenery, then death and respawn.
