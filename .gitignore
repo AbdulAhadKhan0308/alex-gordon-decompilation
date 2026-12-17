@@ -5,6 +5,9 @@
 *.wrf
 *.rea.json
 
+/screen.jpg
+/Alex Gordon Longplay ( No Commentary )_720p.mp4
+
 .idea/
 *.iml
 __pycache__/
