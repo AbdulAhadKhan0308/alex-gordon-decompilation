@@ -7,6 +7,7 @@ import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.ActivityInfo;
 import android.graphics.Bitmap;
+import android.graphics.Rect;
 import android.net.Uri;
 import android.os.Bundle;
 import android.os.SystemClock;
@@ -24,13 +25,27 @@ import java.util.concurrent.TimeUnit;
 
 /** Runs on an Android device after the user has chosen the original data folder once. */
 public final class TerrainCheck extends Instrumentation {
-    private boolean allCourses, testAudio, testControls;
+    private boolean allCourses, testAudio, testControls, testJourney;
+    private SharedPreferences journey;
+
     @Override public void onCreate(Bundle args) {
         super.onCreate(args);
-        allCourses=args!=null && "all".equals(args.getString("courses"));
+        testJourney=args!=null && "true".equals(args.getString("journey"));
+        allCourses=testJourney || (args!=null && "all".equals(args.getString("courses")));
         testAudio=args!=null && "true".equals(args.getString("audio"));
         testControls=allCourses || (args!=null && "true".equals(args.getString("controls")));
         start();
+    }
+
+    // The live activity must never write checkpoints or purchases to the selected player's preferences.
+    @Override public Activity newActivity(ClassLoader cl,String name,Intent intent)
+            throws InstantiationException,IllegalAccessException,ClassNotFoundException {
+        if (journey!=null && name.equals(TerrainActivity.class.getName())) return new TerrainActivity() {
+            @Override public SharedPreferences getSharedPreferences(String name,int mode) {
+                return PREFS.equals(name) ? journey : super.getSharedPreferences(name,mode);
+            }
+        };
+        return super.newActivity(cl,name,intent);
     }
 
     private <T> T ui(Callable<T> body) throws Exception {
@@ -63,24 +78,138 @@ public final class TerrainCheck extends Instrumentation {
         return null;
     }
 
-    private void openViewer(Activity activity) throws Exception {
-        android.app.UiAutomation automation=getUiAutomation();
+    private Rect await(String label) {
+        long deadline=SystemClock.elapsedRealtime()+20000;
+        AccessibilityNodeInfo root;
+        do {
+            root=getUiAutomation().getRootInActiveWindow();
+            if (root!=null && getTargetContext().getPackageName().contentEquals(root.getPackageName())) {
+                for (AccessibilityNodeInfo node:root.findAccessibilityNodeInfosByText(label)) {
+                    if (!node.isVisibleToUser() || !node.isEnabled()) continue;
+                    if (!label.equalsIgnoreCase(String.valueOf(node.getText())) &&
+                            !String.valueOf(node.getContentDescription()).startsWith(label)) continue;
+                    Rect rect=new Rect();
+                    node.getBoundsInScreen(rect);
+                    if (!rect.isEmpty()) return rect;
+                }
+            }
+            SystemClock.sleep(50);
+        } while (SystemClock.elapsedRealtime()<deadline);
+        throw new AssertionError("Did not reach "+label+"; active: "+(root==null ? "no window" : root.getClassName()+
+                " "+root.getContentDescription()+" "+root.getChildCount()+" children"));
+    }
+
+    private void tap(int x,int y) {
+        long time=SystemClock.uptimeMillis();
+        for (int action:new int[]{MotionEvent.ACTION_DOWN,MotionEvent.ACTION_UP}) {
+            MotionEvent e=MotionEvent.obtain(time,SystemClock.uptimeMillis(),action,x,y,0);
+            e.setSource(InputDevice.SOURCE_TOUCHSCREEN);
+            try { sendPointerSync(e); } finally { e.recycle(); }
+        }
+    }
+
+    private void tap(String label) {
+        Rect rect=await(label);
+        tap(rect.centerX(),rect.centerY());
+    }
+
+    private void openPause(String id) {
+        Rect screen=await("Playable level "+id+". Money");
+        tap(screen.right-40,screen.top+40);
+        await("Paused");
+    }
+
+    private void resumeResult(GameFolder folder,PlaySave runs,PlaySave player,String id) throws Exception {
+        await("Main menu");
+        // Transfer an actual input-only clear into the isolated profile, through normal save validation.
+        try (NativeLevel level=folder.load(id,true,null)) {
+            runs.restore(id,level);
+            PairReference.require(level.progress().outcome==NativeLevel.COMPLETE,"Missing replay clear "+id);
+            player.write(id,level);
+        }
+        tap("PLAY");
+        tap("Continue "+id);
+        tap("TAP TO PLAY");
+        tap("Playable level "+id+". Money");
+    }
+
+    private Rect orient(Activity activity,boolean landscape) throws Exception {
         ui(() -> {
-            Button options=findAction(activity.getWindow().getDecorView(),"OPTIONS");
-            PairReference.require(options!=null,"Expected the main menu");
-            options.performClick();
+            activity.setRequestedOrientation(landscape ? ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE :
+                    ActivityInfo.SCREEN_ORIENTATION_PORTRAIT);
             return null;
         });
         long deadline=SystemClock.elapsedRealtime()+5000;
         do {
-            AccessibilityNodeInfo root=automation.getRootInActiveWindow();
-            if (root!=null && activity.getPackageName().contentEquals(root.getPackageName())) {
-                for (AccessibilityNodeInfo node:root.findAccessibilityNodeInfosByText("Viewer"))
-                    if (node.performAction(AccessibilityNodeInfo.ACTION_CLICK)) return;
+            Rect game=await("Playable level 1-1. Money");
+            if ((game.width()>game.height())==landscape) {
+                Rect screen=ui(() -> {
+                    View root=activity.getWindow().getDecorView();
+                    return new Rect(0,0,root.getWidth(),root.getHeight());
+                });
+                if (game.equals(screen) && game.contains(await("Movement pad")) && game.contains(await("Jump")) &&
+                        game.contains(await("Boost"))) return game;
             }
             SystemClock.sleep(50);
         } while (SystemClock.elapsedRealtime()<deadline);
-        throw new AssertionError("Viewer action was not available");
+        throw new AssertionError("Gameplay did not cover the rotated display");
+    }
+
+    private String checkJourney(Activity activity,GameFolder folder,PlaySave runs,PlaySave player) throws Exception {
+        tap("CHOOSE A PLAYER");
+        tap("Player");
+        tap("PLAY");
+        await("Prologue");
+        tap("SKIP");
+        tap("TAP TO PLAY");
+        await("Conversation");
+        tap("SKIP");
+        orient(activity,false);
+        Rect game=orient(activity,true);
+        openPause("1-1");
+        tap("Levels");
+        tap("Cancel");
+        openPause("1-1");
+        tap("Respawn");
+        openPause("1-1");
+        tap("Home");
+        resumeResult(folder,runs,player,"1-1");
+        await("Results 1-1");
+        tap("NEXT");
+        tap("OK");
+        tap("MAP");
+        await("Map 1-2");
+        tap("MENU");
+        resumeResult(folder,runs,player,"1-6");
+        tap("NEXT");
+        await("Amulet");
+        tap("SKIP");
+        await("Map 1-7");
+        tap("MENU");
+        resumeResult(folder,runs,player,"1-7");
+        tap("NEXT");
+        tap("YES");
+        await("Map 1-8");
+        PairReference.require(!player.needsStars(folder.route().stops.get("1-8")),"Bonus was not unlocked");
+        tap("MENU");
+        resumeResult(folder,runs,player,"1-9");
+        tap("MENU");
+        await("Main menu");
+        int before=player.balance();
+        tap("ISLAND");
+        tap("House tier 1");
+        tap("YES");
+        await("House tier 2, 9000");
+        PairReference.require(player.balance()==before-3000,"The wrong island price was charged");
+        tap("MENU");
+        resumeResult(folder,runs,player,"5-10");
+        await("Epilogue");
+        tap("SKIP");
+        tap("TAP TO CONTINUE");
+        tap("Close");
+        await("Main menu");
+        return "; journey: profiles, prologue, dialogue, "+game.width()+"x"+game.height()+
+                " and portrait, results, amulet, map, stars, island, ending";
     }
 
     private static void touch(View v, long down, int action, float x, float y) {
@@ -296,8 +425,17 @@ public final class TerrainCheck extends Instrumentation {
             String coverage=allCourses ?
                     PairReference.checkRemaining(playFolder,save,cleared,getContext().getAssets().open("courses.txt")) :
                     "campaign replays through "+(playFolder.stages().contains("1-3") ? "1-3" : "1-2");
+            if (testJourney) {
+                journey=ctx.getSharedPreferences("journey-test",Context.MODE_PRIVATE);
+                journey.edit().clear().putString(TerrainActivity.TREE,tree).commit();
+            }
             Activity activity = startActivitySync(new Intent(ctx,TerrainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
             launched = activity;
+            if (testJourney) {
+                PairReference.require(activity.getSharedPreferences(TerrainActivity.PREFS,Context.MODE_PRIVATE)==journey,
+                        "Refusing to test with real saves");
+                coverage+=checkJourney(activity,playFolder,save,new PlaySave(journey,Uri.parse(tree)));
+            }
             long deadline = SystemClock.elapsedRealtime()+30000;
             TerrainView found;
             boolean checkedHome=false;
@@ -305,7 +443,8 @@ public final class TerrainCheck extends Instrumentation {
                 found = ui(() -> find(activity.getWindow().getDecorView()));
                 if (found != null) break;
                 if (!checkedHome && ui(() -> findAction(activity.getWindow().getDecorView(),"OPTIONS")!=null)) {
-                    openViewer(activity);
+                    tap("OPTIONS");
+                    tap("Viewer");
                     checkedHome=true;
                 }
                 SystemClock.sleep(50);

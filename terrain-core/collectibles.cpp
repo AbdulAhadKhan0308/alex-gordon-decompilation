@@ -92,7 +92,10 @@ LevelCollectibles read_collectibles(const Bytes& bytes, const Map& map, const By
             level.star_slots |= p->star_bit;
         }
         if (item.kind==Collectible::coin) ++level.total_coins;
-        if (item.kind==Collectible::coin || item.kind==Collectible::treasure) ++level.total_treasure;
+        if (item.kind==Collectible::coin || item.kind==Collectible::treasure) {
+            ++level.total_treasure;
+            level.treasure_value+=item.score;
+        }
         level.items.push_back(item);
         auto& c = level.items.back();
         c.instance = index;

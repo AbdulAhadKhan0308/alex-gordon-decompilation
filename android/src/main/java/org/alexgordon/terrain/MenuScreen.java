@@ -113,6 +113,11 @@ abstract class MenuScreen extends ViewGroup {
         if (isShown() && hasWindowFocus()) postInvalidateDelayed(40);
     }
 
+    @Override public void onWindowFocusChanged(boolean focused) {
+        super.onWindowFocusChanged(focused);
+        if (focused) invalidate();
+    }
+
     abstract void arrange();
     abstract void scene(Canvas c,long elapsed);
 
@@ -135,6 +140,110 @@ abstract class MenuScreen extends ViewGroup {
 
     void centered(Canvas c,BitmapFont font,String label,float x,float y) {
         font.draw(c,paint,label,Math.round(x)-font.width(label)/2,Math.round(y)+font.ascent/2);
+    }
+
+    static final class Prompt extends MenuScreen {
+        private final Action yes,no;
+        private final BitmapFont font;
+        private final List<String> lines;
+        private float zoom;
+
+        Prompt(Context context,ScreenArt art,String message,Runnable accept,Runnable decline) {
+            super(context,art);
+            setBackgroundColor(0x66000000);
+            setContentDescription(message);
+            Bitmap sheet=art.images.get("button_small");
+            yes=new Action(art.labels.get(decline==null ? "ok" : "yes"),sheet,3,art.font,accept);
+            no=decline==null ? null : new Action(art.labels.get("no"),sheet,3,art.font,decline);
+            font=message.equals(art.labels.get("help")) ? art.small : art.font;
+            lines=font.wrap(message,330);
+        }
+
+        @Override void arrange() {
+            zoom=Math.min(1.6f,Math.min(w/456,h/560));
+            place(yes,w/2-(no==null ? 81 : 165)*zoom,h/2+32*zoom,163*zoom,50*zoom);
+            if (no!=null) place(no,w/2+3*zoom,h/2+32*zoom,163*zoom,50*zoom);
+        }
+
+        @Override void scene(Canvas c,long t) {
+            c.translate(w/2,h/2);
+            c.scale(zoom,zoom);
+            draw(c,"dialog_small",-217,-126,434,252);
+            int step=Math.min(30,106/lines.size());
+            float y=-30-(lines.size()-1)*step*.5f;
+            for (String line:lines) {
+                centered(c,font,line,0,y);
+                y+=step;
+            }
+        }
+    }
+
+    static final class Pause extends MenuScreen {
+        private final Action[] items;
+
+        Pause(Context context,ScreenArt art,String[] labels,Consumer<String> choose) {
+            super(context,art);
+            setBackgroundColor(0x66000000);
+            setContentDescription("Paused");
+            items=new Action[labels.length];
+            for (int i=0;i<labels.length;i++) {
+                String label=labels[i];
+                items[i]=new Action(label,art.images.get("button_small"),3,art.font,() -> choose.accept(label));
+            }
+        }
+
+        @Override void arrange() {
+            for (int i=0;i<items.length;i++)
+                place(items[i],w/2-218+222*(i%2),h/2-107+78*(i/2),214,72);
+        }
+
+        @Override void scene(Canvas c,long t) {
+            draw(c,"dialog_big",w/2-284,h/2-267,568,533);
+            centered(c,art.font,"PAUSED",w/2,h/2-139);
+        }
+    }
+
+    static final class Options extends MenuScreen {
+        private final Action[] settings;
+        private final Action done,folder,viewer;
+
+        Options(Context context,ScreenArt art,String[] labels,boolean[] enabled,
+                java.util.function.BiConsumer<Integer,Boolean> toggle,Runnable close,Runnable pick,Runnable inspect) {
+            super(context,art);
+            setBackgroundColor(0x66000000);
+            setContentDescription("Options");
+            settings=new Action[labels.length];
+            for (int i=0;i<labels.length;i++) {
+                int index=i;
+                settings[i]=new Action(labels[i],null,1,art.font,() -> {
+                    boolean value=!settings[index].isActivated();
+                    settings[index].setActivated(value);
+                    toggle.accept(index,value);
+                    invalidate();
+                });
+                settings[i].setActivated(enabled[i]);
+            }
+            Bitmap sheet=art.images.get("button_small");
+            done=new Action("Done",sheet,3,art.font,close);
+            viewer=inspect==null ? null : new Action("Viewer",sheet,3,art.font,inspect);
+            folder=pick==null ? null : new Action("Choose data folder",sheet,3,art.font,pick);
+        }
+
+        @Override void arrange() {
+            for (int i=0;i<settings.length;i++) place(settings[i],w/2-153,h/2-122+i*62,342,62);
+            if (viewer!=null) place(viewer,w/2+53,h/2+74,158,58);
+            if (folder!=null) place(folder,w/2-211,h/2+74,262,58);
+            place(done,w/2-95,h/2+144,190,60);
+        }
+
+        @Override void scene(Canvas c,long t) {
+            draw(c,"dialog_big",w/2-284,h/2-267,568,533);
+            centered(c,art.font,"OPTIONS",w/2,h/2-139);
+            for (int i=0;i<settings.length;i++) {
+                int x=settings[i].isActivated() ? 0 : 36;
+                slice(c,"checkbox",x,x+36,w/2-147,h/2-112+62*i,36,42);
+            }
+        }
     }
 
     static final class Home extends MenuScreen {

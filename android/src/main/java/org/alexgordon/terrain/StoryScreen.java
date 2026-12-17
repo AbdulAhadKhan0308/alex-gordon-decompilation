@@ -120,7 +120,7 @@ final class StoryScreen extends FrameLayout {
 
     private static final class Scene {
         final List<Track> tracks=new ArrayList<>();
-        int duration;
+        int duration,overlap;
         boolean illustrated;
     }
 
@@ -128,8 +128,15 @@ final class StoryScreen extends FrameLayout {
         final Bitmap face;
         final List<String> lines;
         final boolean right;
-        Speech(Bitmap face,boolean right,List<String> lines) {
-            this.face=face; this.right=right; this.lines=lines;
+        final float x,introY,showY,outroY;
+        Speech(Bitmap face,Section portrait,List<String> lines) throws IOException {
+            this.face=face;
+            this.lines=lines;
+            right=portrait.number("align",-1)>0;
+            x=portrait.number("show_x",right ? 750 : 50);
+            showY=portrait.number("show_y",right ? 70 : 550);
+            introY=portrait.number("intro_y",showY);
+            outroY=portrait.number("outro_y",showY);
         }
     }
 
@@ -140,7 +147,8 @@ final class StoryScreen extends FrameLayout {
         final List<Integer> ends=new ArrayList<>();
         final List<Integer> chapters=new ArrayList<>();
         final String skip,menu;
-        int duration;
+        int duration,change=500;
+        boolean amulet;
         Bitmap background;
         ScreenArt victory;
         Reel(GameFolder folder,String font) throws IOException {
@@ -160,8 +168,23 @@ final class StoryScreen extends FrameLayout {
         for (int i=0;i<21;i++) {
             Scene scene=readScene(folder,"scene_"+i,images,reel.font);
             reel.scenes.add(scene);
-            reel.append(scene.duration);
+            reel.append(scene.duration-scene.overlap);
         }
+        return reel;
+    }
+
+    static String amuletChapter(int area) {
+        String[] gems={"red","yellow","green","blue","magenta"};
+        if (area<1 || area>gems.length) return null;
+        return "diamond_"+gems[area-1]+"_0";
+    }
+
+    static Reel amulet(GameFolder folder,String chapter) throws IOException {
+        Reel reel=new Reel(folder,"buble");
+        reel.amulet=true;
+        Scene scene=readScene(folder,chapter,new HashMap<>(),reel.font);
+        reel.scenes.add(scene);
+        reel.append(scene.duration);
         return reel;
     }
 
@@ -169,13 +192,16 @@ final class StoryScreen extends FrameLayout {
             throws IOException {
         Scene scene=new Scene();
         for (Section s:sections(folder,file)) {
-            if (s.id.equals("main")) continue;
+            if (s.id.equals("main")) {
+                scene.overlap=(int)s.number("next_scene_time",0);
+                continue;
+            }
             Track track=new Track(folder,s,images,font);
             scene.tracks.add(track);
             if (track.sprite!=null) scene.illustrated=true;
             scene.duration=Math.max(scene.duration,track.end);
         }
-        if (scene.duration==0) throw new IOException("Empty story scene: "+file);
+        if (scene.overlap<0 || scene.duration<=scene.overlap) throw new IOException("Invalid scene duration: "+file);
         return scene;
     }
 
@@ -200,7 +226,11 @@ final class StoryScreen extends FrameLayout {
         Reel reel=new Reel(folder,"menu");
         Map<String,Section> portraits=new HashMap<>();
         Map<String,Bitmap> images=new HashMap<>();
-        for (Section s:sections(folder,"char")) if (s.id.startsWith("char")) portraits.put(s.value("name"),s);
+        for (Section s:sections(folder,"char")) {
+            if (s.id.startsWith("char")) portraits.put(s.value("name"),s);
+            if (s.id.equals("change")) reel.change=(int)s.number("time",500);
+        }
+        if (reel.change<=0) throw new IOException("Invalid portrait fade time");
         for (String chapter:chapters) {
             reel.chapters.add(reel.duration);
             for (Section s:sections(folder,chapter)) {
@@ -208,11 +238,13 @@ final class StoryScreen extends FrameLayout {
                 Section face=portraits.get(character);
                 if (face==null) throw new IOException("Missing speaker: "+character);
                 if (!images.containsKey(character)) images.put(character,folder.picture(ScreenArt.stem(face.value("image"))));
-                List<String> lines=reel.font.wrap(folder.book().text(s.value("text")),(int)face.number("text_sx",600));
+                String message=folder.book().text(s.value("text"));
+                List<String> lines=reel.font.wrap(message,(int)face.number("text_sx",600));
                 int hold=(int)s.number("time",0);
                 if (hold<=0) throw new IOException("Invalid conversation time");
-                reel.speeches.add(new Speech(images.get(character),face.number("align",-1)>0,lines));
-                reel.append(hold+Math.max(0,lines.size()-1)*1250+1000);
+                reel.speeches.add(new Speech(images.get(character),face,lines));
+                // Longer exchanges in the recording stay up well beyond the nominal 2500 ms hold.
+                reel.append(Math.max(hold+reel.change,1500+message.length()*65));
             }
         }
         return reel;
@@ -232,9 +264,10 @@ final class StoryScreen extends FrameLayout {
         this.reel=reel; this.next=next;
         setBackgroundColor(Color.BLACK);
         setWillNotDraw(false);
-        setContentDescription(reel.speeches.isEmpty() ? "Prologue" : reel.background==null ? "Epilogue" : "Conversation");
+        setContentDescription(reel.amulet ? "Amulet" : reel.speeches.isEmpty() ? "Prologue" :
+                reel.background==null ? "Epilogue" : "Conversation");
         setOnClickListener(v -> advance());
-        button(reel.menu,Gravity.START,home);
+        if (reel.speeches.isEmpty()) button(reel.menu,Gravity.START,home);
         button(reel.skip,Gravity.END,this::finish);
     }
 
@@ -288,11 +321,13 @@ final class StoryScreen extends FrameLayout {
         c.translate(-400,-300);
         if (reel.speeches.isEmpty()) {
             Scene scene=reel.scenes.get(index);
-            if (scene.illustrated) {
-                float zoom=Math.min(1.6f,getWidth()/(800*scale));
-                c.scale(zoom,zoom,400,300);
+            if (index>0) {
+                Scene previous=reel.scenes.get(index-1);
+                if (time<previous.overlap) {
+                    drawScene(c,previous,previous.duration-previous.overlap+time,scale);
+                }
             }
-            slides(c,scene,time);
+            drawScene(c,scene,time,scale);
         }
         else dialogue(c,reel.speeches.get(index),time);
         c.restoreToCount(save);
@@ -300,9 +335,19 @@ final class StoryScreen extends FrameLayout {
 
     private static float mix(float a,float b,float t) { return a+(b-a)*t; }
 
+    private void drawScene(Canvas c,Scene scene,int time,float scale) {
+        int save=c.save();
+        if (scene.illustrated && !reel.amulet) {
+            float zoom=Math.min(1.6f,getWidth()/(800*scale));
+            c.scale(zoom,zoom,400,300);
+        }
+        slides(c,scene,time);
+        c.restoreToCount(save);
+    }
+
     private void slides(Canvas c,Scene scene,int time) {
         float opacity=1;
-        c.clipRect(0,150,800,450);
+        if (scene.illustrated && !reel.amulet) c.clipRect(0,150,800,450);
         for (Track track:scene.tracks) {
             if (time<track.start || time>=track.end) continue;
             float t=track.progress(time);
@@ -317,7 +362,8 @@ final class StoryScreen extends FrameLayout {
                 opacity=alpha/255f;
             } else if (track.caption!=null) {
                 paint.setAlpha(Math.round(alpha*opacity));
-                int lineY=300+reel.font.ascent/2-(track.caption.size()-1)*18;
+                int lineY=reel.amulet ? Math.round(y)+reel.font.ascent :
+                        Math.round(y)+50+reel.font.ascent/2-(track.caption.size()-1)*18;
                 for (String line:track.caption) {
                     reel.font.draw(c,paint,line,400-reel.font.width(line)/2,lineY);
                     lineY+=36;
@@ -358,14 +404,16 @@ final class StoryScreen extends FrameLayout {
             }
         }
         int remain=reel.ends.get(index)-elapsed;
-        int alpha=Math.min(255,Math.min(time,remain)*255/350);
-        paint.setAlpha(alpha);
-        int x=speech.right ? 700 : 0;
-        int y=speech.right ? 20 : 470;
-        c.drawBitmap(speech.face,x,y,paint);
-        int lineY=(speech.right ? 68 : 514)-(speech.lines.size()-1)*11;
+        float fade=Math.min(1f,Math.min(time,remain)/(float)reel.change);
+        paint.setAlpha(Math.round(fade*255));
+        float y=mix(time<remain ? speech.introY : speech.outroY,speech.showY,fade);
+        float dx=speech.right ? getPaddingRight() : -getPaddingLeft();
+        float margin=Math.max(0,300f*getWidth()/getHeight()-400);
+        float shift=(speech.right ? margin : -margin)-dx/Math.min(getWidth()/800f,getHeight()/600f);
+        c.drawBitmap(speech.face,speech.x+shift-speech.face.getWidth()*.5f,y-speech.face.getHeight()*.5f,paint);
+        int lineY=Math.round(y)-12-(speech.lines.size()-1)*11;
         for (String line:speech.lines) {
-            reel.font.draw(c,paint,line,speech.right ? 692-reel.font.width(line) : 108,lineY);
+            reel.font.draw(c,paint,line,Math.round(shift)+(speech.right ? 700-reel.font.width(line) : 100),lineY);
             lineY+=22;
         }
         paint.setAlpha(255);

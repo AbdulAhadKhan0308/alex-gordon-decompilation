@@ -18,7 +18,7 @@ final class PlayHud {
         Bitmap money, stars, menu, livesStrip, levelPlate, heart, oxygenBack, oxygenFill;
         Bitmap time, treasure, hintPlate, bonusBoard, bonusIcons;
         String[] hints;
-        String secretTitle, secretText, cleared=COMPLETE;
+        String secretTitle, secretText, timeout, cleared=COMPLETE, clearedSecond;
         BitmapFont font, banner, bonusFont;
     }
     // Resources.xml level_up / game_over (FONT_STAGE); the continue line uses FONT_GENERAL. The original
@@ -44,10 +44,14 @@ final class PlayHud {
     static float scale(int width,int height) { return Math.min(width/800f,height/540f); }
 
     void draw(Canvas canvas,int width,int height,NativeLevel.Progress p) {
+        draw(canvas,width,height,p,p.score);
+    }
+
+    void draw(Canvas canvas,int width,int height,NativeLevel.Progress p,int balance) {
         if (width<=0 || height<=0) return;
-        if (p.score!=lastMoney) {
-            money=String.format(Locale.ROOT,"%07d",p.score);
-            lastMoney=p.score;
+        if (balance!=lastMoney) {
+            money=String.format(Locale.ROOT,"%07d",balance);
+            lastMoney=balance;
         }
         float scale=scale(width,height);
         float extra=width/scale-800;
@@ -152,18 +156,21 @@ final class PlayHud {
     // Footage 5:16 (800 x 600): headline centred on x 400 with its baseline at 304; the continue line at 326.
     private void banner(Canvas canvas,int width,int height,float scale,NativeLevel.Progress p) {
         String headline=p.outcome==NativeLevel.COMPLETE ? art.cleared :
-                p.outcome==NativeLevel.FAILED ? "TRY AGAIN!" : GAME_OVER;
+                p.timedOut() ? art.timeout : p.outcome==NativeLevel.FAILED ? "TRY AGAIN!" : GAME_OVER;
+        String second=p.outcome==NativeLevel.COMPLETE ? art.clearedSecond : null;
+        int line=second==null ? 0 : art.banner.ascent;
         float t=Math.min(1f,p.outcomeTicks/(float)ZOOM_TICKS), grow=1+(1-t)*(1-t);
         int saved=canvas.save();
         canvas.translate(width/2f,height/2f+4*scale);
         canvas.scale(scale*grow,scale*grow);
         paint.setAlpha(Math.round(255*Math.min(1f,2*t)));
-        art.banner.draw(canvas,paint,headline,-art.banner.width(headline)/2,0);
+        art.banner.draw(canvas,paint,headline,-art.banner.width(headline)/2,-line/2);
+        if (second!=null) art.banner.draw(canvas,paint,second,-art.banner.width(second)/2,line/2);
         paint.setAlpha(255);
         canvas.restoreToCount(saved);
         if (t<1) return;
         saved=canvas.save();
-        canvas.translate(width/2f,height/2f+26*scale);
+        canvas.translate(width/2f,height/2f+(26+line/2)*scale);
         canvas.scale(scale,scale);
         art.font.draw(canvas,paint,CONTINUE,-art.font.width(CONTINUE)/2,0);
         canvas.restoreToCount(saved);

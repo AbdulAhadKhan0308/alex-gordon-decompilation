@@ -181,12 +181,12 @@ Java_org_alexgordon_terrain_NativeLevel_route(JNIEnv* env, jclass, jbyteArray wo
         auto route=ag::world_route(bytes(env,world));
         auto type=env->GetObjectClass(target);
         if (!type) return jintArray(nullptr);
-        auto add=env->GetMethodID(type,"add","(IIIIZLjava/lang/String;)V");
+        auto add=env->GetMethodID(type,"add","(IIIIZILjava/lang/String;)V");
         if (!add) return jintArray(nullptr);
         for (const auto& stop:route.stops) {
             auto hint=env->NewStringUTF(stop.hint.c_str());
             if (!hint) return jintArray(nullptr);
-            env->CallVoidMethod(target,add,stop.area,stop.stage,stop.x,stop.y,stop.bonus,hint);
+            env->CallVoidMethod(target,add,stop.area,stop.stage,stop.x,stop.y,stop.bonus,stop.star_cost,hint);
             env->DeleteLocalRef(hint);
             if (env->ExceptionCheck()) return jintArray(nullptr);
         }
@@ -400,7 +400,8 @@ Java_org_alexgordon_terrain_NativeLevel_progress(JNIEnv* env, jclass, jlong hand
                        jint(g.goal.required),jint(g.loot.treasure),jint(g.goal.found),jint(g.goal.secrets.size()),
                        jint(g.hint),(g.freeze_ticks+99)/100,(g.sleep_ticks+99)/100,
                        (g.lava_ticks+99)/100,(g.ice_ticks+99)/100,jint(scene(handle).sounds),
-                       defeated,total,g.goal.notice_ticks,jint(g.loot.score-scene(handle).start->loot.score)};
+                       defeated,total,g.goal.notice_ticks,jint(g.loot.score-scene(handle).start->loot.score),
+                       jint(g.loot.treasure_value)};
         return integers(env,values,jsize(std::size(values)));
     });
 }

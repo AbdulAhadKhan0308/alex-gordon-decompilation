@@ -23,7 +23,7 @@ struct Collectible {
 
 struct LevelCollectibles {
     std::vector<Collectible> items;
-    unsigned total_coins{}, star_slots{}, total_treasure{};
+    unsigned total_coins{}, star_slots{}, total_treasure{}, treasure_value{};
     unsigned coins{}, stars{}, score{}, treasure{};
     std::vector<Collectible> drop_styles;
     struct Pickups {

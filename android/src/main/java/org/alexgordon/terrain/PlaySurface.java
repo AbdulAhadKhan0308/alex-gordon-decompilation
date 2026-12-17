@@ -37,7 +37,7 @@ final class PlaySurface extends View {
     // Two reusable frames: the worker fills one buffer while the other bitmap is on screen.
     private final int[][] buffers = new int[2][];
     private final Bitmap[] bitmaps = new Bitmap[2];
-    private int slot;
+    private int slot,balance;
 
     PlaySurface(Context context, NativeLevel level, PlayHud hud, PlayAudio audio, String stage, PlaySave save, Executor worker,
                 Consumer<String> errors, Consumer<NativeLevel.Progress> reportProgress,
@@ -68,7 +68,7 @@ final class PlaySurface extends View {
 
     private boolean finished() { return progress!=null && progress.outcome!=NativeLevel.PLAYING; }
     private void continueGame() {
-        if (progress.outcome==NativeLevel.COMPLETE) onComplete.accept(progress);
+        if (progress.scored()) onComplete.accept(progress);
         else replay();
     }
     void replay() { restart=true; }
@@ -191,12 +191,15 @@ final class PlaySurface extends View {
                             progress.swimming()!=nextProgress.swimming();
                     progress=nextProgress;
                     if (changed) {
+                        balance=save.money(stage,progress);
                         reportProgress.accept(progress);
                         String state=progress.outcome==NativeLevel.COMPLETE ? " Level complete. Tap to continue." :
                                 progress.outcome==NativeLevel.GAME_OVER ? " Game over. Tap to play again." :
+                                progress.timedOut() ? " Time is up. Tap for results." :
                                 progress.outcome==NativeLevel.FAILED ? " Challenge failed. Tap to retry." : " Tap Menu to pause.";
-                        setContentDescription("Playable level "+stage+". Money "+progress.score+". Coins "+progress.coins+
-                                " of "+progress.totalCoins+". Stars "+progress.starCount()+" of "+Integer.bitCount(progress.starSlots)+
+                        setContentDescription("Playable level "+stage+". Money "+balance+". Coins "+progress.coins+
+                                " of "+progress.totalCoins+". Stars "+progress.resultStars()+" of "+
+                                (progress.bonus ? NativeLevel.Progress.BONUS_STARS : Integer.bitCount(progress.starSlots))+
                                 ". Lives "+progress.lives+". Hearts "+progress.health+"."+
                                 (progress.swimming() ? " Oxygen "+progress.airPermille/10+"%." : "")+state);
                     }
@@ -220,7 +223,7 @@ final class PlaySurface extends View {
                 int save=canvas.save();
                 canvas.translate(getPaddingLeft(),getPaddingTop());
                 hud.draw(canvas,getWidth()-getPaddingLeft()-getPaddingRight(),
-                        getHeight()-getPaddingTop()-getPaddingBottom(),progress);
+                        getHeight()-getPaddingTop()-getPaddingBottom(),progress,balance);
                 canvas.restoreToCount(save);
             }
         }

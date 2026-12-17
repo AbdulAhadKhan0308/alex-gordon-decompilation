@@ -149,7 +149,10 @@ WorldRoute world_route(const Bytes& world) {
             throw std::runtime_error("invalid or duplicate campaign stage");
         if (hint.find_first_not_of("abcdefghijklmnopqrstuvwxyz0123456789_-")!=std::string::npos)
             throw std::runtime_error("invalid stage hint key");
-        route.stops.push_back({area+1,stage+1,x,y,props.at(164)!=0,hint});
+        int cost=int(props.at(162));
+        bool bonus=props.at(164)!=0;
+        if (cost<0 || cost>255 || (!bonus && cost)) throw std::runtime_error("invalid bonus stage price");
+        route.stops.push_back({area+1,stage+1,x,y,bonus,cost,hint});
     }
     if (std::none_of(route.stops.begin(),route.stops.end(),[](const MapStop& s){return !s.bonus;}))
         throw std::runtime_error("world map contains no campaign stages");

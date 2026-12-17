@@ -15,12 +15,15 @@ import java.util.function.Consumer;
 final class TravelScreen extends MenuScreen {
     private final List<GameFolder.Stop> stops=new ArrayList<>();
     private final int[] dots,stars;
+    private final boolean[] active;
+    private final String[] rewards;
     private final Action home,play,island,prev,next;
     private final String balance,starCount;
     private final Rect flagFrame=new Rect();
     private final RectF flagArea=new RectF();
     private int selected;
     private float center;
+    private String title;
 
     TravelScreen(Context context,ScreenArt art,GameFolder.Route route,List<String> installed,
                  PlaySave save,String target,Runnable menu,Runnable shop,Consumer<String> start) {
@@ -32,12 +35,15 @@ final class TravelScreen extends MenuScreen {
         }
         if (stops.isEmpty()) throw new IllegalArgumentException("No local stages on the map");
         stars=new int[stops.size()];
-        int total=0;
+        active=new boolean[stops.size()];
+        rewards=new String[stops.size()];
         for (int i=0;i<stops.size();i++) {
-            stars[i]=save.stars(stops.get(i).id);
-            total+=Math.max(0,stars[i]);
+            GameFolder.Stop stop=stops.get(i);
+            stars[i]=save.stars(stop.id);
+            active[i]=save.reachable(stop) && !save.needsStars(stop);
+            if (stop.bonus) rewards[i]=Math.max(0,stars[i])+"/"+NativeLevel.Progress.BONUS_STARS;
         }
-        starCount=Integer.toString(total);
+        starCount=Integer.toString(save.starBalance(route));
         balance=String.format(Locale.ROOT,"%07d",save.balance());
         home=action("btnMenu",menu);
         island=action("btnTrophy",shop);
@@ -52,8 +58,10 @@ final class TravelScreen extends MenuScreen {
 
     private void select(int i) {
         selected=(i+stops.size())%stops.size();
-        String id=stops.get(selected).id;
-        setContentDescription("Map "+id+": "+art.labels.get(id));
+        GameFolder.Stop stop=stops.get(selected);
+        title=art.labels.get("stage")+" "+stop.area+" "+art.labels.get("level")+" "+stop.stage;
+        String status=active[selected] ? "" : stop.cost>0 ? ", "+stop.cost+" stars" : ", locked";
+        setContentDescription("Map "+stop.id+": "+art.labels.get(stop.id)+status);
         invalidate();
     }
 
@@ -88,6 +96,14 @@ final class TravelScreen extends MenuScreen {
 
     @Override public boolean performClick() { super.performClick(); return true; }
 
+    private void strip(Canvas c,String id,int frames,int index,float x,float y,float width,float height) {
+        Bitmap bitmap=art.images.get(id);
+        int step=bitmap.getHeight()/frames;
+        flagFrame.set(0,index*step,bitmap.getWidth(),(index+1)*step);
+        flagArea.set(x,y,x+width,y+height);
+        c.drawBitmap(bitmap,flagFrame,flagArea,paint);
+    }
+
     @Override void scene(Canvas c,long t) {
         GameFolder.Stop current=stops.get(selected);
         center+=(current.x-center)*.25f;
@@ -106,22 +122,28 @@ final class TravelScreen extends MenuScreen {
         for (int i=0;i<dots.length;i+=2) draw(c,"dot",dots[i]-5,dots[i+1]-5,10,10);
         for (int i=0;i<stops.size();i++) {
             GameFolder.Stop s=stops.get(i);
-            draw(c,i==selected || stars[i]>=0 ? "point_enable" : "point_disable",s.x-20,s.y-11,40,30);
-            if (s.bonus) draw(c,"full_star",s.x-14,s.y-34,28,29);
-            if (i==selected || stars[i]>=0) for (int j=0;j<3;j++) {
-                draw(c,stars[i]>j ? "full_star" : "empty_star",s.x-30+j*21,s.y+23,20,21);
+            if (!active[i] && s.bonus)
+                strip(c,"point_bonus1",10,(int)(t/110%10),s.x-23,s.y-52,46,72);
+            else draw(c,active[i] ? "point_enable" : "point_disable",s.x-20,s.y-11,40,30);
+            if (!active[i]) continue;
+            if (s.bonus) {
+                draw(c,stars[i]>0 ? "full_star" : "empty_star",s.x-36,s.y+23,20,21);
+                art.font.draw(c,paint,rewards[i],s.x-15,s.y+40);
+            } else for (int j=0;j<3;j++) {
+                draw(c,stars[i]>j ? "full_star" : "empty_star",s.x-31+j*22,s.y+23,20,21);
             }
         }
-        draw(c,"flag_stock",current.x-7,current.y-101,18,110);
-        Bitmap flag=art.images.get("flag_small");
-        int frame=(int)(t/95%8);
-        flagFrame.set(0,frame*21,flag.getWidth(),(frame+1)*21);
-        flagArea.set(current.x,current.y-100,current.x+37,current.y-79);
-        c.drawBitmap(flag,flagFrame,flagArea,paint);
+        draw(c,"flag_stock",current.x-13,current.y-101,26,111);
+        strip(c,"flag_small",8,(int)(t/95%8),current.x,current.y-100,37,21);
+        if (active[selected]) strip(c,"traveler",10,(int)(t/75%10),current.x-19,current.y-70,33,73);
         c.restoreToCount(save);
         draw(c,"left",0,top+99,44,bottom-top-169);
         draw(c,"right",w-45,top+99,45,bottom-top-169);
-        draw(c,"top",0,top,w,101);
+        slice(c,"top",0,36,0,top,36,101);
+        slice(c,"top",36,136,36,top,w/2-302,101);
+        slice(c,"top",136,668,w/2-266,top,532,101);
+        slice(c,"top",668,768,w/2+266,top,w/2-302,101);
+        slice(c,"top",768,804,w-36,top,36,101);
         slice(c,"bottom",0,142,0,bottom-76,142,76);
         slice(c,"bottom",142,315,142,bottom-76,w/2-227,76);
         slice(c,"bottom",315,485,w/2-85,bottom-76,170,76);
@@ -131,7 +153,7 @@ final class TravelScreen extends MenuScreen {
         draw(c,"map_star",right-115,top,115,44);
         art.font.draw(c,paint,balance,(int)left+45,(int)top+24);
         centered(c,art.font,starCount,right-45,top+21);
-        centered(c,art.font,(current.bonus ? "BONUS " : "LEVEL ")+current.id,w/2,top+21);
-        centered(c,art.font,art.labels.get(current.id),w/2,top+51);
+        centered(c,art.font,title,w/2,top+21);
+        centered(c,art.small,art.labels.get(current.id),w/2,top+52);
     }
 }

@@ -68,6 +68,7 @@ struct Game {
 struct MapStop {
     int area, stage, x, y;
     bool bonus;
+    int star_cost;
     std::string hint;
 };
 struct WorldRoute {

@@ -3,7 +3,7 @@ package org.alexgordon.terrain;
 import android.content.Context;
 import android.graphics.Canvas;
 import java.util.Locale;
-import java.util.function.BiConsumer;
+import java.util.function.Consumer;
 
 final class IslandScreen extends MenuScreen {
     static final String[] NAMES={"House","Garden","Boat","Terrace"};
@@ -13,7 +13,7 @@ final class IslandScreen extends MenuScreen {
     private final String balance;
 
     IslandScreen(Context context,ScreenArt art,PlaySave save,Runnable home,Runnable travel,
-                 BiConsumer<String,Integer> purchase) {
+                 Consumer<ScreenArt.Upgrade> purchase) {
         super(context,art);
         setContentDescription("Island");
         balance=String.format(Locale.ROOT,"%07d",save.balance());
@@ -23,10 +23,11 @@ final class IslandScreen extends MenuScreen {
             String part=ScreenArt.PARTS[i];
             int tier=save.upgrade(part);
             tiers[i]=tier;
-            String button=tier==5 ? "shop_gray" : save.balance()>=PlaySave.PRICE ? "shop_green" : "shop_red";
-            buy[i]=new Action("",art.images.get(button),1,art.font,() -> purchase.accept(part,tier));
-            buy[i].setContentDescription(NAMES[i]+(tier==5 ? " complete" : " tier "+(tier+1)+", "+PlaySave.PRICE));
-            buy[i].setEnabled(tier<5);
+            ScreenArt.Upgrade offer=art.offers.get(part);
+            String button=offer==null ? "shop_gray" : save.balance()>=offer.cost ? "shop_green" : "shop_red";
+            buy[i]=new Action("",art.images.get(button),1,art.font,() -> purchase.accept(offer));
+            buy[i].setContentDescription(NAMES[i]+(offer==null ? " complete" : " tier "+offer.tier+", "+offer.cost));
+            buy[i].setEnabled(offer!=null);
         }
     }
 
@@ -71,7 +72,8 @@ final class IslandScreen extends MenuScreen {
             String key="small_"+ScreenArt.tier(part,Math.min(tiers[i]+1,5));
             float x=left+slot.x*width;
             draw(c,key,x,bottom-height*.94f,80*width,.9f*height);
-            centered(c,art.small,tiers[i]==5 ? "MAX" : Integer.toString(PlaySave.PRICE),x+40*width,bottom-10);
+            ScreenArt.Upgrade offer=art.offers.get(part);
+            centered(c,art.small,offer==null ? "MAX" : Integer.toString(offer.cost),x+40*width,bottom-10);
         }
     }
 }

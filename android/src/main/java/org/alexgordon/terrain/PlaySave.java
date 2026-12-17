@@ -7,7 +7,7 @@ import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.util.zip.CRC32;
 
-/** One app-private checkpoint per folder and stage, plus the most recently played stage. */
+/** App-private checkpoints, best results and purchases scoped to one folder and player. */
 final class PlaySave {
     private final SharedPreferences prefs;
     private final String key;
@@ -31,16 +31,42 @@ final class PlaySave {
     boolean firstVisit() { return !prefs.getBoolean(key+":islandVisited",false); }
     void visited() { prefs.edit().putBoolean(key+":islandVisited",true).apply(); }
 
-    // The first purchase in each category costs 3000 in the recording. Keep the same price for later tiers.
-    static final int PRICE=3000;
+    int money(String stage,NativeLevel.Progress progress) {
+        if (!prefs.contains(key+":earned")) return progress.score;
+        return balance()+Math.max(0,progress.stageEarnings-prefs.getInt(slot(stage)+":best",0));
+    }
 
-    void buy(String part,int expected) throws IOException {
-        if (!java.util.Arrays.asList(ScreenArt.PARTS).contains(part) || expected<0 || expected>=5 || upgrade(part)!=expected)
+    void buy(ScreenArt.Upgrade offer) throws IOException {
+        if (upgrade(offer.part)+1!=offer.tier)
             throw new IOException("That upgrade is no longer available");
-        if (balance()<PRICE) throw new IOException("Collect more money to buy this upgrade");
-        if (!prefs.edit().putInt(key+":upgrade:"+part,expected+1)
-                .putInt(key+":spent",prefs.getInt(key+":spent",0)+PRICE).commit())
+        if (balance()<offer.cost) throw new IOException("Collect more money to buy this upgrade");
+        if (!prefs.edit().putInt(key+":upgrade:"+offer.part,offer.tier)
+                .putInt(key+":spent",prefs.getInt(key+":spent",0)+offer.cost).commit())
             throw new IOException("Could not save island purchase");
+    }
+
+    boolean reachable(GameFolder.Stop stop) {
+        return stop.previousMain==null || has(stop.id) || stars(stop.previousMain)>=0;
+    }
+
+    boolean needsStars(GameFolder.Stop stop) {
+        // Saves from the old level picker remain playable.
+        return stop.cost>0 && !has(stop.id) && !prefs.contains(slot(stop.id)+":starCost");
+    }
+
+    int starBalance(GameFolder.Route route) {
+        int total=0;
+        for (String id:route.stops.keySet())
+            total+=Math.max(0,stars(id))-prefs.getInt(slot(id)+":starCost",0);
+        return total;
+    }
+
+    void unlock(GameFolder.Route route,GameFolder.Stop stop) throws IOException {
+        if (route.stops.get(stop.id)!=stop || !reachable(stop) || !needsStars(stop))
+            throw new IOException("That level is not for sale");
+        if (starBalance(route)<stop.cost) throw new IOException("Not enough stars for this level");
+        if (!prefs.edit().putInt(slot(stop.id)+":starCost",stop.cost).commit())
+            throw new IOException("Could not save bonus level purchase");
     }
 
     private String slot(String stage) { return key+":state:"+stage; }
@@ -73,7 +99,7 @@ final class PlaySave {
             change.remove(key+":state");
         }
         NativeLevel.Progress current=level.progress();
-        if (current.outcome==NativeLevel.COMPLETE) {
+        if (current.scored()) {
             String best=slot(stage)+":best";
             int previousBest=prefs.getInt(best,0);
             // Campaign scores already contain earlier courses. Only bank an improvement on this stage.
@@ -82,10 +108,10 @@ final class PlaySave {
                 if (score()>Integer.MAX_VALUE-improvement) throw new IOException("Invalid total score");
                 change.putInt(best,current.stageEarnings).putInt(key+":earned",score()+improvement);
             }
-            change.putInt(slot(stage)+":bestStars",Math.max(stars(stage),current.starCount()));
+            change.putInt(slot(stage)+":bestStars",Math.max(stars(stage),current.resultStars()));
         }
         change.putString(key,stage).putString(slot(stage),encoded)
-                .putInt(slot(stage)+":stars",current.outcome==NativeLevel.COMPLETE ? current.starCount() : -1);
+                .putInt(slot(stage)+":stars",current.outcome==NativeLevel.COMPLETE ? current.resultStars() : -1);
         if (!change.commit())
             throw new IOException("Could not save level "+stage);
     }

@@ -2,6 +2,7 @@ package org.alexgordon.terrain;
 
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.app.Dialog;
 import android.content.DialogInterface;
 import android.content.SharedPreferences;
 import android.content.ContentProvider;
@@ -36,6 +37,7 @@ import org.robolectric.Shadows;
 import org.robolectric.annotation.Config;
 import org.robolectric.annotation.GraphicsMode;
 import org.robolectric.shadows.ShadowAlertDialog;
+import org.robolectric.shadows.ShadowDialog;
 import static org.junit.Assert.*;
 
 @RunWith(RobolectricTestRunner.class)
@@ -138,21 +140,16 @@ public class ViewerTest {
         deck.showControls(true);
     }
 
-    private static void select(AlertDialog dialog,String label) {
-        android.widget.ListView list=dialog.getListView();
-        for (int i=0;i<list.getCount();i++) {
-            if (label.equals(list.getItemAtPosition(i))) {
-                list.performItemClick(list.getChildAt(i),i,i);
-                Shadows.shadowOf(Looper.getMainLooper()).idle();
-                return;
-            }
-        }
-        fail("Could not find menu item "+label);
+    private static void select(Dialog dialog,String label) {
+        View action=find(dialog.getWindow().getDecorView(),label);
+        assertNotNull("Could not find menu item "+label,action);
+        action.performClick();
+        Shadows.shadowOf(Looper.getMainLooper()).idle();
     }
 
-    private static AlertDialog pause(Activity activity) {
+    private static Dialog pause(Activity activity) {
         activity.dispatchKeyEvent(TerrainCheck.button(KeyEvent.KEYCODE_BUTTON_START,KeyEvent.ACTION_DOWN));
-        AlertDialog dialog=ShadowAlertDialog.getLatestAlertDialog();
+        Dialog dialog=ShadowDialog.getLatestDialog();
         assertTrue(dialog.isShowing());
         return dialog;
     }
@@ -226,7 +223,7 @@ public class ViewerTest {
             finally { right.recycle(); }
             assertEquals(1,game.input.x());
             activity.dispatchKeyEvent(TerrainCheck.button(KeyEvent.KEYCODE_BUTTON_START,KeyEvent.ACTION_DOWN));
-            AlertDialog padMenu=ShadowAlertDialog.getLatestAlertDialog();
+            Dialog padMenu=ShadowDialog.getLatestDialog();
             assertNotNull(padMenu);
             assertTrue("Start pauses and stops movement",padMenu.isShowing() && game.input.x()==0);
             padMenu.dispatchKeyEvent(TerrainCheck.button(KeyEvent.KEYCODE_BUTTON_START,KeyEvent.ACTION_UP));
@@ -238,7 +235,7 @@ public class ViewerTest {
                 try { assertTrue(deck.dispatchTouchEvent(e)); } finally { e.recycle(); }
             }
             Shadows.shadowOf(Looper.getMainLooper()).idleFor(100,TimeUnit.MILLISECONDS);
-            AlertDialog pause=ShadowAlertDialog.getLatestAlertDialog();
+            Dialog pause=ShadowDialog.getLatestDialog();
             assertNotNull("MENU must accept a touch at the edge of the 48dp hitbox",pause);
             assertTrue(pause.isShowing());
             app.pause().resume();
@@ -328,7 +325,8 @@ public class ViewerTest {
         org.junit.Assume.assumeTrue(folder.has("maps/map1-9.map") && folder.has("shop/land.jpg"));
         SharedPreferences prefs=ctx.getSharedPreferences("island-test",Context.MODE_PRIVATE);
         PlaySave save=new PlaySave(prefs,tree);
-        assertThrows(IOException.class,() -> save.buy("home",0));
+        ScreenArt.Upgrade first=ScreenArt.island(folder,save).offers.get("home");
+        assertThrows(IOException.class,() -> save.buy(first));
         try (NativeLevel level=folder.load("1-9",true,null);
              java.io.BufferedReader reader=new java.io.BufferedReader(new java.io.InputStreamReader(
                      ViewerTest.class.getResourceAsStream("/courses.txt"),java.nio.charset.StandardCharsets.US_ASCII))) {
@@ -337,19 +335,68 @@ public class ViewerTest {
             assertEquals(NativeLevel.COMPLETE,level.progress().outcome);
             int earned=level.progress().score;
             save.write("1-9",level);
-            save.buy("home",0);
-            assertThrows(IOException.class,() -> save.buy("home",0));
+            save.buy(first);
+            assertThrows(IOException.class,() -> save.buy(first));
             level.restart();
             save.restore("1-9",level);
             save.write("1-9",level);
             PlaySave reloaded=new PlaySave(prefs,tree);
-            assertEquals(earned-PlaySave.PRICE,reloaded.balance());
+            assertEquals(earned-3000,reloaded.balance());
+            assertEquals(reloaded.balance(),reloaded.money("1-9",level.progress()));
             assertEquals(1,reloaded.upgrade("home"));
-            assertNotNull(ScreenArt.island(folder,reloaded).images.get("home01"));
+            ScreenArt shop=ScreenArt.island(folder,reloaded);
+            assertNotNull(shop.images.get("home01"));
+            assertEquals(9000,shop.offers.get("home").cost);
+            assertThrows(IOException.class,() -> reloaded.buy(shop.offers.get("home")));
+            assertEquals(earned-3000,reloaded.balance());
+            reloaded.buy(shop.offers.get("land"));
+            assertEquals(earned-6000,reloaded.balance());
             PlaySave second=new PlaySave(prefs,tree,1);
             assertFalse(second.has("1-9"));
             assertEquals(0,second.balance());
             assertEquals(0,second.upgrade("home"));
+        }
+    }
+
+    @Test public void mapRewardsAndPurchasesSurviveReplay() throws Exception {
+        Context ctx=RuntimeEnvironment.getApplication();
+        Robolectric.buildContentProvider(FilesProvider.class).create(AUTH);
+        Uri tree=DocumentsContract.buildTreeDocumentUri(AUTH,"id:");
+        GameFolder folder=new GameFolder(ctx.getContentResolver(),tree);
+        org.junit.Assume.assumeTrue(folder.stages().size()==50 && folder.has("maps/map.map"));
+        SharedPreferences prefs=ctx.getSharedPreferences("travel-test",Context.MODE_PRIVATE);
+        GameFolder.Route route=folder.route();
+        PlaySave save=new PlaySave(prefs,tree);
+        GameFolder.Stop free=route.stops.get("1-7"), paid=route.stops.get("1-8");
+        assertFalse(save.reachable(free));
+        assertEquals("1-7",route.nextOnMap("1-6",folder.stages()));
+        assertEquals("2-1",folder.next("1-6",folder.stages()));
+        try (var controls=new java.io.BufferedReader(new java.io.InputStreamReader(
+                ViewerTest.class.getResourceAsStream("/courses.txt"),java.nio.charset.StandardCharsets.US_ASCII))) {
+            for (String id:new String[]{"1-6","1-7"}) {
+                String run=controls.lines().filter(s -> s.startsWith(id+" ")).findFirst().orElseThrow();
+                try (NativeLevel level=folder.load(id,true,null)) {
+                    PairReference.replay(level,folder.loadHud(id,level),run.split(" "));
+                    assertEquals(NativeLevel.COMPLETE,level.progress().outcome);
+                    save.write(id,level);
+                    if (id.equals("1-6")) {
+                        assertTrue(save.reachable(free));
+                        assertFalse(save.needsStars(free));
+                        assertTrue(save.needsStars(paid));
+                        assertThrows(IOException.class,() -> save.unlock(route,paid));
+                    } else {
+                        int campaign=save.stars("1-6");
+                        assertEquals(campaign+30,save.starBalance(route));
+                        save.unlock(route,paid);
+                        save.write(id,level);
+                        PlaySave reloaded=new PlaySave(prefs,tree);
+                        assertEquals(campaign,reloaded.starBalance(route));
+                        assertFalse(reloaded.needsStars(paid));
+                        assertThrows(IOException.class,() -> reloaded.unlock(route,paid));
+                        assertTrue(new PlaySave(prefs,tree,1).needsStars(paid));
+                    }
+                }
+            }
         }
     }
 

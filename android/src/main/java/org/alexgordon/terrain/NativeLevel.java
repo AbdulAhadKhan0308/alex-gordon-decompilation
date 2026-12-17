@@ -9,8 +9,10 @@ final class NativeLevel implements AutoCloseable {
     private long handle;
     final long mapSignature;
     final int mapWidth,mapHeight;
+    final boolean bonus;
 
-    NativeLevel(byte[] map, byte[] wrf, GameFolder folder, boolean play, Progress previous) throws IOException {
+    NativeLevel(byte[] map, byte[] wrf, GameFolder folder, boolean play, Progress previous,boolean bonus) throws IOException {
+        this.bonus=bonus;
         CRC32 crc=new CRC32();
         crc.update(map);
         if (wrf!=null) crc.update(wrf);
@@ -47,12 +49,14 @@ final class NativeLevel implements AutoCloseable {
     void restore(int[] data) throws IOException { restoreState(handle,data); }
     static final int PLAYING=0, COMPLETE=1, GAME_OVER=2, FAILED=3;
     static final class Progress {
+        static final int BONUS_STARS=30;
         final int coins, totalCoins, starMask, starSlots, score, checkpoint, lives, health, outcome, outcomeTicks;
         final int airPermille, grip, seconds;
         final int limit, required, treasure, secrets, totalSecrets, hint, sounds;
-        final int defeated, totalEnemies, secretTicks, stageEarnings;
+        final int defeated, totalEnemies, secretTicks, stageEarnings, treasureValue;
+        final boolean bonus;
         private final int[] values;
-        Progress(int[] values) {
+        Progress(int[] values,boolean bonus) {
             this.values=values;
             coins=values[0]; totalCoins=values[1]; starMask=values[2]; starSlots=values[3];
             score=values[4]; checkpoint=values[5]; lives=values[6]; health=values[7];
@@ -61,13 +65,24 @@ final class NativeLevel implements AutoCloseable {
             limit=values[13]; required=values[14]; treasure=values[15];
             secrets=values[16]; totalSecrets=values[17]; hint=values[18]; sounds=values[23];
             defeated=values[24]; totalEnemies=values[25]; secretTicks=values[26];
-            stageEarnings=values[27];
+            stageEarnings=values[27]; treasureValue=values[28];
+            this.bonus=bonus || limit>0;
         }
         int starCount() { return Integer.bitCount(starMask); }
+        boolean timedOut() { return outcome==FAILED && limit>0 && seconds>=limit; }
+        boolean scored() { return outcome==COMPLETE || timedOut(); }
+        int resultStars() {
+            if (!bonus) return starCount();
+            if (!scored()) return 0;
+            if (outcome==COMPLETE && required>0) return BONUS_STARS;
+            // The recorded timeouts award 13 for 1000/1500 and 10 for 550/1050, not stars per item.
+            int collected=treasureValue==0 ? 0 : Math.round(20f*Math.min(stageEarnings,treasureValue)/treasureValue);
+            return collected+(outcome==COMPLETE ? 10 : 0);
+        }
         boolean swimming() { return airPermille>=0; }
         int bonusSeconds(int index) { return values[19+index]; }
     }
-    Progress progress() throws IOException { return new Progress(progress(handle)); }
+    Progress progress() throws IOException { return new Progress(progress(handle),bonus); }
     /** Top-left world coordinate of a w x h view from the original follow camera. */
     int[] cameraView(int w, int h) throws IOException { return view(handle,w,h); }
     int[] render(int x, int y, int w, int h) throws IOException { return pixels(handle, x, y, w, h); }

@@ -33,11 +33,13 @@ final class GameFolder {
     private ScreenArt.Book book;
 
     static final class Stop {
-        final String id,hint;
-        final int x,y;
+        final String id,hint,previousMain;
+        final int area,stage,x,y,cost;
         final boolean bonus;
-        Stop(String id,int x,int y,boolean bonus,String hint) {
-            this.id=id; this.x=x; this.y=y; this.bonus=bonus; this.hint=hint;
+        Stop(int area,int stage,int x,int y,boolean bonus,int cost,String hint,String previousMain) {
+            id=area+"-"+stage;
+            this.area=area; this.stage=stage; this.x=x; this.y=y;
+            this.bonus=bonus; this.cost=cost; this.hint=hint; this.previousMain=previousMain;
         }
     }
 
@@ -47,10 +49,19 @@ final class GameFolder {
         int[] dots=new int[0];
 
         // Called in numeric stage order by NativeLevel.route.
-        private void add(int area,int stage,int x,int y,boolean bonus,String hint) {
-            String id=area+"-"+stage;
-            if (!bonus) main.add(id);
-            stops.put(id,new Stop(id,x,y,bonus,hint));
+        private void add(int area,int stage,int x,int y,boolean bonus,int cost,String hint) {
+            Stop stop=new Stop(area,stage,x,y,bonus,cost,hint,main.isEmpty() ? null : main.get(main.size()-1));
+            stops.put(stop.id,stop);
+            if (!bonus) main.add(stop.id);
+        }
+
+        String nextOnMap(String stage,List<String> installed) {
+            boolean found=false;
+            for (Stop stop:stops.values()) {
+                if (found && installed.contains(stop.id)) return stop.id;
+                if (stop.id.equals(stage)) found=true;
+            }
+            return null;
         }
     }
 
@@ -307,6 +318,7 @@ final class GameFolder {
         hints.put("tu_water_hit","Hold Boost while swimming to defeat fish. It uses more air.");
         hints.put("tu_vertical_rope","Grab a rope in the air. Climb with Up and Down. Swing with Left and Right.");
         hints.put("tu_vertical_rope1","Press Jump to leap from a hanging rope.");
+        hints.put("tu_vertical_rope2","Move left and right to swing on a hanging rope.");
         hints.put("tu_horizont_rope","Use Left and Right to move across a rope.");
         hints.put("tu_horizont_rope1","Press Down to drop from the rope, or Jump to leap from it.");
         hints.put("tu_doublejump","Press Jump a second time in the air for extra height.");
@@ -330,8 +342,15 @@ final class GameFolder {
         if (!main.isEmpty() && stage.equals(main.get(main.size()-1))) art.cleared=book().text("game_win");
         art.hints=guideText(level.hints(),art,progress.totalSecrets>0);
         if (art.hints.length!=0) art.hintPlate=hudSprite("images/gamemenu/tutwindow.gif");
-        if (progress.limit>0) art.time=hudSprite("images/gamemenu/time.jpg");
-        if (progress.required>0) art.treasure=hudSprite("images/gamemenu/treasures.jpg");
+        if (progress.limit>0) {
+            art.time=hudSprite("images/gamemenu/time.jpg");
+            art.timeout=book().text("game_timeout");
+        }
+        if (progress.required>0) {
+            art.treasure=hudSprite("images/gamemenu/treasures.jpg");
+            art.cleared=book().text("game_item_gather0");
+            art.clearedSecond=book().text("game_item_gather1");
+        }
         int[] icons=level.bonusIcons();
         if (icons.length!=0) {
             art.bonusIcons=Bitmap.createBitmap(icons,32,icons.length/32,Bitmap.Config.ARGB_8888);
@@ -352,7 +371,8 @@ final class GameFolder {
         String stem="maps/map"+stage;
         byte[] map = read(stem+".map", false);
         byte[] wrf = read(stem+".wrf", !play);
-        NativeLevel level = new NativeLevel(map,wrf,this,play,previous);
+        Stop stop=play ? route().stops.get(stage) : null;
+        NativeLevel level = new NativeLevel(map,wrf,this,play,previous,stop!=null && stop.bonus);
         boolean complete = false;
         try {
             String[] keys=level.spriteKeys();
