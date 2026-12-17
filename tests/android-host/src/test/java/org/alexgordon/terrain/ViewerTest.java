@@ -252,9 +252,7 @@ public class ViewerTest {
             select(pause(activity),"Viewer");
             awaitButton(activity,"Home").performClick();
             awaitButton(activity,"PLAY").performClick();
-            AlertDialog resume=ShadowAlertDialog.getLatestAlertDialog();
-            assertTrue("Continue 1-1".contentEquals(resume.getButton(DialogInterface.BUTTON_POSITIVE).getText()));
-            resume.getButton(DialogInterface.BUTTON_POSITIVE).performClick();
+            select(ShadowDialog.getLatestDialog(),"Continue 1-1");
             awaitButton(activity,"TAP TO PLAY").performClick();
             assertNotNull(awaitButton(activity,"Jump"));
         }
@@ -300,6 +298,8 @@ public class ViewerTest {
         assertNotNull("Missing victory artwork",ending.victory);
         assertEquals("Each stage supplies its own load tip","tu_vertical_rope",folder.route().stops.get("1-2").hint);
         for (int i=1;i<=5;i++) {
+            StoryScreen.Reel gem=StoryScreen.amulet(folder,StoryScreen.amuletChapter(i));
+            assertTrue("Missing amulet at the bonus gate for world "+i,gem.amulet && gem.duration>0);
             String stage=i+"-1";
             ScreenArt.Loading loading=new ScreenArt.Loading(folder,stage);
             assertFalse(loading.lines.isEmpty());
@@ -314,7 +314,8 @@ public class ViewerTest {
         try (NativeLevel level=folder.load("1-2",true,null)) {
             assertNull(StoryScreen.conversation(folder,"1-2",level));
         }
-        assertNotNull(ScreenArt.map(folder).images.get("point_enable"));
+        PlaySave player=new PlaySave(ctx.getSharedPreferences("map-preview",Context.MODE_PRIVATE),tree);
+        assertNotNull(ScreenArt.map(folder,player).images.get("point_enable"));
     }
 
     @Test public void clearedCourseFundsOneIslandPerPlayer() throws Exception {
@@ -397,6 +398,53 @@ public class ViewerTest {
                     }
                 }
             }
+        }
+    }
+
+    @Test public void timedOutBonusBanksPartialStarsOnceButRestartsAtSpawn() throws Exception {
+        Context ctx=RuntimeEnvironment.getApplication();
+        Robolectric.buildContentProvider(FilesProvider.class).create(AUTH);
+        Uri tree=DocumentsContract.buildTreeDocumentUri(AUTH,"id:");
+        GameFolder folder=new GameFolder(ctx.getContentResolver(),tree);
+        org.junit.Assume.assumeTrue(folder.stages().contains("4-10"));
+        PlaySave save=new PlaySave(ctx.getSharedPreferences("timeout-test",Context.MODE_PRIVATE),tree);
+        try (NativeLevel level=folder.load("4-10",true,null);
+             var controls=new java.io.BufferedReader(new java.io.InputStreamReader(
+                     ViewerTest.class.getResourceAsStream("/courses.txt"),java.nio.charset.StandardCharsets.US_ASCII))) {
+            String run=controls.lines().filter(s -> s.startsWith("4-10 ")).findFirst().orElseThrow();
+            PlayHud hud=folder.loadHud("4-10",level);
+            // Grab the rope after the second treasure and wait for the 60 s timer (longplay 2:48:58).
+            String[] partial=java.util.Arrays.copyOf(run.split(" "),22);
+            partial[21]="5000";
+            PairReference.replay(level,hud,partial);
+            assertTrue(level.progress().timedOut());
+            save.write("4-10",level);
+            save.write("4-10",level);
+            assertEquals(550,save.balance());
+            assertEquals(10,save.stars("4-10"));
+            save.restore("4-10",level);
+            assertEquals(NativeLevel.PLAYING,level.progress().outcome);
+            assertEquals(0,level.progress().seconds);
+            assertEquals(0,level.progress().treasure);
+            PairReference.replay(level,hud,run.split(" "));
+            assertEquals(NativeLevel.COMPLETE,level.progress().outcome);
+            save.write("4-10",level);
+            assertEquals(20,save.stars("4-10"));
+            assertEquals(550,save.balance());
+        }
+    }
+
+    @Test public void partialFolderOpensViewerWithoutFrontEndAssets() throws Exception {
+        Context ctx=RuntimeEnvironment.getApplication();
+        FilesProvider provider=Robolectric.buildContentProvider(FilesProvider.class).create(AUTH).get();
+        provider.hiddenFile="sky_back.jpg";
+        Uri tree=DocumentsContract.buildTreeDocumentUri(AUTH,"id:");
+        ctx.getSharedPreferences(TerrainActivity.PREFS,Context.MODE_PRIVATE)
+                .edit().putString(TerrainActivity.TREE,tree.toString()).commit();
+        try (var app=Robolectric.buildActivity(TerrainActivity.class).setup()) {
+            TerrainActivity activity=app.get();
+            assertNotNull(awaitButton(activity,"Tile pair"));
+            assertNotNull(awaitButton(activity,"Play level 1"));
         }
     }
 

@@ -147,7 +147,7 @@ final class StoryScreen extends FrameLayout {
         final List<Integer> ends=new ArrayList<>();
         final List<Integer> chapters=new ArrayList<>();
         final String skip,menu;
-        int duration,change=500;
+        int duration,change=500,borderTime=1000,borderSize=150;
         boolean amulet;
         Bitmap background;
         ScreenArt victory;
@@ -229,7 +229,13 @@ final class StoryScreen extends FrameLayout {
         for (Section s:sections(folder,"char")) {
             if (s.id.startsWith("char")) portraits.put(s.value("name"),s);
             if (s.id.equals("change")) reel.change=(int)s.number("time",500);
+            if (s.id.equals("border")) {
+                reel.borderSize=(int)s.number("size",150);
+                reel.borderTime=(int)s.number("time",1000);
+            }
         }
+        if (reel.borderTime<=0 || reel.borderSize<0 || reel.borderSize>=300)
+            throw new IOException("Invalid dialogue border");
         if (reel.change<=0) throw new IOException("Invalid portrait fade time");
         for (String chapter:chapters) {
             reel.chapters.add(reel.duration);
@@ -388,11 +394,15 @@ final class StoryScreen extends FrameLayout {
     }
 
     private void dialogue(Canvas c,Speech speech,int time) {
+        float space=0;
         if (reel.background!=null) {
             int width=reel.background.getWidth();
             int half=Math.round(Math.min(width*.5f,Math.max(400,300f*getWidth()/getHeight())));
-            source.set(width/2-half,150,width/2+half,450);
-            dest.set(400-half,150,400+half,450);
+            float move=Math.min(1f,Math.min(elapsed,reel.duration-elapsed)/(float)reel.borderTime);
+            space=Math.min(reel.borderSize,Math.max(0,400f*getHeight()/getWidth()-300));
+            int inset=Math.round((reel.borderSize-space)*move);
+            source.set(width/2-half,inset,width/2+half,600-inset);
+            dest.set(400-half,inset,400+half,600-inset);
             c.drawBitmap(reel.background,source,dest,paint);
         } else {
             for (int i=0;i<reel.scenes.size();i++) {
@@ -406,7 +416,7 @@ final class StoryScreen extends FrameLayout {
         int remain=reel.ends.get(index)-elapsed;
         float fade=Math.min(1f,Math.min(time,remain)/(float)reel.change);
         paint.setAlpha(Math.round(fade*255));
-        float y=mix(time<remain ? speech.introY : speech.outroY,speech.showY,fade);
+        float y=mix(time<remain ? speech.introY : speech.outroY,speech.showY,fade)+(speech.right ? -space : space);
         float dx=speech.right ? getPaddingRight() : -getPaddingLeft();
         float margin=Math.max(0,300f*getWidth()/getHeight()-400);
         float shift=(speech.right ? margin : -margin)-dx/Math.min(getWidth()/800f,getHeight()/600f);

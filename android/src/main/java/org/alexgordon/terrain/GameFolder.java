@@ -31,6 +31,7 @@ final class GameFolder {
     private final Map<String, Map<String, String>> directories = new HashMap<>();
     private Route route;
     private ScreenArt.Book book;
+    private ScreenArt home;
 
     static final class Stop {
         final String id,hint,previousMain;
@@ -115,6 +116,11 @@ final class GameFolder {
     ScreenArt.Book book() throws IOException {
         if (book==null) book=new ScreenArt.Book(read("resources.xml",false));
         return book;
+    }
+
+    ScreenArt home(IntConsumer progress) throws IOException {
+        if (home==null) home=ScreenArt.home(this,progress);
+        return home;
     }
 
     AssetFileDescriptor audio(String directory,String name) throws IOException {

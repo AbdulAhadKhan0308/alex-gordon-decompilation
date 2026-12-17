@@ -1,10 +1,12 @@
 # Alex Gordon level formats and terrain renderer
 
-The Android app has a terrain inspector and a local level player: run, jump,
+The Android app has a full-screen level player and a terrain inspector: run, jump,
 swim, climb ropes, ride lifts, collect items, wake Lucky to set a checkpoint,
 and finish at the exit door or complete a timed treasure challenge. It uses the original files
 you select, not bundled artwork. The Windows inspector and Android use the
-same C++ core. The Java reference reader is for verification only.
+same C++ core. With a complete data folder, Android also has a home menu,
+player profiles, story playback, a travel map and a persistent island shop.
+The Java reference reader is for verification only.
 Input-only replays cover all 35 campaign levels and 15 bonus courses in the
 tested data set. Reaching a clear is not a test of every mechanic or a 100% pickup run.
 
@@ -62,8 +64,14 @@ The app needs Android 8.0+ and an `arm64-v8a` phone or `x86_64` emulator.
    If you use VS Code, open the repository root and build `assembleDebug` once.
    C/C++ IntelliSense uses the generated ARM64 compile commands to find the
    Android NDK headers, including `jni.h`.
-3. Copy your own game's `data` folder to **Documents\AlexGordon\data** on the
-   device. For just level 1 you need only this subset, with directories intact:
+3. Copy your own game's **entire** `data` folder to **Documents\AlexGordon\data**
+   on the device. If upgrading from the inspector build, include `Resources.xml`,
+   `maps\map.map`, `design0`, `story`, `tutorial`, `shop` and the full `images`
+   tree (including `menu`, `buttons`, `font`, `map` and `win`) as well as the
+   numbered levels, scenery, objects and effects. Do not flatten the directories
+   or drop files beginning with `_`; these are often masks.
+
+   For just the level 1 **inspector**, the smaller subset below still works:
    ```text
    data
      maps\map1-1.map
@@ -75,14 +83,24 @@ The app needs Android 8.0+ and an `arm64-v8a` phone or `x86_64` emulator.
      objects\hero\normal\_idle1.tga
    ```
 4. Open **Alex Gordon Terrain**, tap **Choose data folder**, and select
-   **data** itself (not `maps`, `tiles`, or the installation root). Drag the
-   terrain to pan. The camera starts on Alex; **Alex** returns to his spawn and
+   **data** itself (not `maps`, `tiles`, or the installation root). With the
+   full folder the app opens the illustrated title and **home menu**. Use
+   **Choose a player** for a new profile or **Play** to start or resume.
+   [Story playback](android/src/main/java/org/alexgordon/terrain/StoryScreen.java)
+   reads the 21 prologue scenes, world introductions, five amulet interludes
+   and epilogue from the folder. Tap to advance, use **Skip** to finish a
+   sequence, and tap **Tap to play** when a level has loaded. The loading
+   screen uses that world's illustration, the stage's tip and actual texture
+   progress. Story and loading time don't count against a level timer.
+
+   **Options > Viewer** opens the inspector. Folders without menu art open
+   the inspector directly. Drag to pan; **Alex** returns to his spawn and
    **Tile pair** centers the original terrain check. Old terrain-only folders
    without the WRF still work and display a notice. If adding player data,
    copy all four extra files above, then reselect the folder.
    The app remembers the selected tree URI and keeps its saves in private app storage. It requests no broad
    storage or network permissions and bundles no game assets.
-5. To **Play level 1**, also supply the following files from your installation:
+5. If starting with just the inspector files, **Play level 1** also needs:
    - Under `objects\hero\normal`: `run`, `jump_up`, `jump_down`, `idle3_in`
      (the hit pose), `death`, `victory`, `jump2`, `swim`, `water_idle` and `water_idle_in`, each as a `.jpg` plus its
      corresponding `_<name>.tga` mask.
@@ -110,8 +128,10 @@ The app needs Android 8.0+ and an `arm64-v8a` phone or `x86_64` emulator.
    right; the jump starts on press, not release. With just a mouse or one
    finger, slide up diagonally from a horizontal run to jump. Return to
    horizontal and flick up again for a second jump. In water and on ropes,
-   dragging up steers instead of jumping. The controls sit below the game
-   in portrait and beside the 4:3 view in landscape.
+   dragging up steers instead of jumping. Play fills the whole display in
+   portrait and landscape. The translucent pad and action buttons sit over
+   the scene, brighten on press and disappear at the result banner. The
+   inspector toolbar and separate control gutters are not part of gameplay.
    In water steer with the pad,
    hold **Boost** (Ctrl) to swim faster, and use **Jump** near the surface
    to leave the water. Boosting into fish defeats them. Bubble springs restore
@@ -130,32 +150,55 @@ The app needs Android 8.0+ and an `arm64-v8a` phone or `x86_64` emulator.
    Walking into the stone door at the end raises the flag, opens the crystal
    gate and shows **LEVEL COMPLETE!**. Tap the game or press Jump to see the
    money, collectibles, secrets, defeated enemies and elapsed time, then
-   choose **Next** (if installed), **Replay** or **Viewer**.
-   Money and lives carry into the next stage. **Levels** opens the local map
-   picker, including the bonus stages. In a collection challenge, collect the
+   choose **Next**, **Replay** or **Menu**. With the full folder, **Next** leads
+   to the island on the first visit or to the world map. The last main stage
+   has a **You won!** banner, epilogue and victory screen.
+   In a collection challenge, collect the
    target number of treasures and visit all secret areas before time runs out.
    The timer reads `MM:SS`; active boosts have individual countdowns.
-   Tap **MENU** to pause, resume, replay or return to the viewer. With
-   `music` and `sound` from your local data tree, this menu also has
+   Tap **MENU** or use Android Back to pause. Choose **Resume**, **Respawn**,
+   **Replay**, **Levels**, **Options**, **Island**, **Viewer** or **Home**.
+   With `music` and `sound` from your local data tree, **Options** has
    independent **Music**, **Sound effects** and **Penguin voice** switches.
    The optional guide greeting is off by default; when enabled, each guide
    chirps on the first approach in a level run, not on every hint redraw.
    Both folders are optional; audio files are not included in either APK.
    After **GAME OVER!** or **TRY AGAIN!**, tap to retry. **Respawn** returns Alex to the last
-   Lucky without costing a life. Money, coins, and level stars are kept across respawns. **Viewer**
-   at the top returns to the inspection view, where you can change folders. The original
-   terrain/standing preview still works without the additional Play assets.
+   Lucky without costing a life. Money, coins, and level stars are kept across
+   respawns. After **Time is up!**, tap for the bonus results or replay.
+   **Options > Choose data folder** on the home screen changes the data tree.
 6. The app saves when you reach a checkpoint, gain or lose a life, complete
    a level, open **MENU** or **Levels**, switch to Viewer or leave the app.
    Tap **Play**, then **Continue** to resume the most recently played level
    at the last checkpoint (or stage start) with your inventory. Returning
    after completion reopens the cleared stage so you can select **Next**.
-   Each installed level has its own slot per data folder. **Levels** lists saved
+   Each installed level has its own slot per player and data folder. The default
+   player retains earlier checkpoint keys. **MENU > Levels** lists saved
    and cleared stages; select one and tap **Continue** to return to it after
    a bonus course. **Start level** starts that stage fresh. **New game**
    starts at 1-1. **Replay** resets the current stage. A failed challenge
    restarts with its original time and inventory. A save cannot be loaded over
    changed MAP/WRF files. The original game folder is never written to.
+
+### World map and island
+
+- From **Play > Map** with a save, or **Island > Map**, tap a marker or use
+  the arrows, then choose **Play**. The [map](android/src/main/java/org/alexgordon/terrain/TravelScreen.java)
+  shows campaign stars, bonus results and the spendable balance. Clearing the
+  preceding main stage opens the next main stage and its intervening bonus
+  stops. The optional courses do not block the next world. Previously saved
+  courses remain accessible.
+- The tested tree has one free and two 30-star bonus stops per world.
+  Confirm a purchase once; reopening that stop never charges twice. A full
+  collection challenge pays 30 stars. For treasure doors and timeouts the
+  port estimates partial rewards from collected value and whether Alex reached
+  the exit. Only improvements over previous bests add money and stars.
+- **Island** opens four upgrade paths: house, garden, boat and terrace. The
+  next price comes from each sprite's `_iCost` in `Resources.xml` (`mnShop`):
+  3,000, 9,000, 15,000, 21,000 and 27,000 in this release. Confirm **Buy**
+  to spend saved money. The [save](android/src/main/java/org/alexgordon/terrain/PlaySave.java)
+  records purchases, stage bests and balances per profile. Spending does not
+  erase high scores or duplicate earnings when a checkpoint is restored.
 
 ### Controller and emulator playtesting
 
@@ -197,13 +240,16 @@ It does not allocate a full 12,864-pixel-wide mobile texture.
 Play draws each frame in software in the shared C++ core, so CMake compiles it with
 `-O2` even in the debug APK (Android's debug default has no optimization and ran at
 about 25 fps). Fused multiply-add is turned off so phones draw the same pixels as
-the x86 tests. Play reuses two frame buffers and bitmaps instead of allocating each
-frame. On the `AlexTerrain_API35` emulator, holding Right went from about 25 fps
-(56% janky frames) to 60 fps (0.8% janky). An 800 x 600 frame takes about 9 ms on
-this PC's CPU, and a phone-sized one about 4 ms.
+the x86 tests. Play reuses two frame buffers and bitmaps. A 2340 x 1080 phone
+normally shows about 1200 x 554 world units; smaller maps constrain the camera.
+After sustained slow software draws the renderer samples every other row and
+column, keeping the same field of view, HUD, input and 10 ms simulation ticks.
+The previous 60 fps observation was for the smaller inspector-era layout,
+not a guarantee for full-screen play on an emulator or physical phone.
 
-**Device verification:** supply both 1-1 and 1-2, choose the data folder once and wait for
-the terrain to appear, then run:
+**Device verification:** supply both 1-1 and 1-2, choose the data folder once
+and wait for Home or the inspector. Dismiss Android's one-time full-screen
+hint if present, then run:
 
 ```powershell
 .\android\gradlew.bat -p android installDebugAndroidTest
@@ -239,7 +285,7 @@ adb shell am instrument -w -e courses all org.alexgordon.terrain.test/org.alexgo
 ```
 
 After the first three stage checks, [the remaining routes](android/src/androidTest/assets/courses.txt)
-follow **Next** through 5-10 with money and lives carried over. They check
+follow the main route through 5-10 with money and lives carried over. They check
 completion again after saving, restarting and restoring, then play the 15
 bonus courses individually. These runs use test-only preferences, not the
 player's save. Each line is a level ID followed by 10 ms tick counts with
@@ -257,12 +303,28 @@ component to test music, a gameplay effect, pause/resume and the optional
 guide voice using isolated test settings. These checks use Android events
 and audio APIs, not a physical gamepad or microphone.
 
+For a **touch-driven screen check**, use the complete folder on an unlocked
+test device that permits rotation. This also runs all 50 input replays:
+
+```powershell
+adb shell am instrument -w -e courses all -e journey true -e audio true org.alexgordon.terrain.test/org.alexgordon.terrain.TerrainCheck
+```
+
+Look for `result=PASS: home, viewer`, `50 clears`, `journey:` through
+`island, ending` and code `-1`. The journey uses an isolated profile, taps
+through the opening, checks portrait and landscape bounds and samples both
+edges of a device screenshot for scenery. It reopens real input-replay
+clears to test the results, amulet, map, star purchase, island purchase and
+ending without replaying hours of animations. `window fps` is a short frame
+callback sample while holding Right, not a full campaign benchmark.
+
 **Host verification without the Google SDK:** the [Android framework test](tests/android-host/)
 uses Robolectric API 35, native graphics, a local test document provider, the
 production Java classes and the production JNI source built for the desktop.
 It exercises folder lookup, JPEG decoding, the reference crop, Android bitmap
-drawing, dragging and recentering, both control layouts and a pause-to-viewer
-round trip without audio. It draws each installed stage and runs
+drawing, dragging and recentering, both control layouts, partial data fallback,
+story and amulet resources, timeouts, profile isolation, purchases and a
+pause-to-viewer round trip without audio. It draws each installed stage and runs
 the same full replay when all 50 are installed. Set `JAVA_HOME`, use a JDK supported by
 Gradle 9.1, and run from the root (CMake, Ninja and a C++ compiler on `PATH`):
 
@@ -459,8 +521,8 @@ contact commit `0x414540`
   redraw. Playback pauses on audio focus loss and while the game is paused.
   The sound choices and mix are not a comparison with the original audio.
 - [Gameplay HUD](android/src/main/java/org/alexgordon/terrain/PlayHud.java):
-  the money bag shows **points**, not the number of objects picked up. Small
-  and big coins both increment the separate Android `Coins: n/177` tally by
+  the money bag shows spendable points plus new earnings on this attempt,
+  not the number of objects picked up. Small and big coins both increment the separate result tally by
   one. The star plate shows **one numeral**, not three empty slots. The two
   screen-space plates, grayscale masks and bitmap digits come from the user's
   game data. Layout and formatting follow the installed 800 x 600 Windows
@@ -468,13 +530,14 @@ contact commit `0x414540`
   / `0x47AB93`). The bottom strip follows `[life]`, `[hit]` and `[level]`: the
   lives plate with `x3`, one heart per point of health (17 px apart, measured from
   footage) and the current level plate; **MENU** sits on `shop\menu_botton` as in
-  `Resources.xml` `mnGame` and opens the Android pause dialog. The phone scales the
-  overlay uniformly with viewport width and keeps the bottom strip on the bottom
-  edge. **LEVEL COMPLETE!** and **GAME OVER!** are the game's own `level_up` /
+  `Resources.xml` `mnGame` and opens the pause panel. The phone scales the
+  overlay uniformly inside the safe insets, centers the star, timer and oxygen
+  displays and extends the bottom rope between the corner plates.
+  **LEVEL COMPLETE!** and **GAME OVER!** are the game's own `level_up` /
   `game_over` strings in the `stage` font, centred with the baseline 4 px below
   the middle; the continue line uses the HUD font 26 px below the middle. The
   original says "click your left mouse button to continue"; the port asks for a tap.
-  Touch controls and manual respawn remain port features. The original menu is not recreated.
+  Touch controls and manual respawn remain port features.
 - [Checkpoints](terrain-core/checkpoints.cpp): the three type-1104 actors on
   the `checkpoints` layer save their own MAP anchors: `(-1960,-560)`,
   `(831,-179)` and `(3409,-82)`. No button or landing is needed. Lucky changes
@@ -571,9 +634,11 @@ contact commit `0x414540`
   box is not traced: in footage 5:10 the flag starts once Alex reaches the
   door's centre line, so the port triggers there rather than at the rock's edge.
   The world-1 dust tint and the particles' place in the draw order are inferred.
-  A native Android results dialog replaces the desktop transition. The stage
-  list uses the world map's non-bonus type 211 nodes sorted by world and stage
-  (properties 160, 161, 164). A partial folder without the world map uses the
+  The [results panel](android/src/main/java/org/alexgordon/terrain/ResultScreen.java)
+  uses `dlgLevelUp` or `dlgBonusComplete` from the selected tree. The world
+  route reads type 211 nodes sorted by world and stage: properties 160/161
+  are zero-based indices, 162 is the star price, 163 the loading hint and
+  164 the bonus flag. A partial folder without the world map uses the
   next consecutive stage in the same area if present.
 - The penguin guide (type 207) displays hints from `Resources.xml`, with
   mobile wording for swimming, ropes and double jumps. The game tracks
@@ -583,9 +648,11 @@ contact commit `0x414540`
 - On the tested installation 5-8 refers to a missing `design6/decor/cactus_4`.
   Android logs and skips absent static foreground decorations only. A missing
   sprite also used by terrain, actors or another layer is still a load error.
-- The original menus, progression outside the numbered stages and
-  some enemy attacks and effects remain incomplete. A successful route is not
-  proof of matching difficulty, all pickups or all possible interactions.
+- This is not a verified one-to-one port. Story motion curves, reading times,
+  some unlock and reward rules, map transitions, enemy attacks, audio and
+  effects are approximations. Player name entry, level selection and folder
+  selection use Android controls. A successful route is not proof of matching
+  difficulty, all pickups or every interaction.
 
 To repeat the integration check, set `JAVA_HOME` to your JDK and install
 `Pillow` and `unicorn` into a local Python environment (test-only).

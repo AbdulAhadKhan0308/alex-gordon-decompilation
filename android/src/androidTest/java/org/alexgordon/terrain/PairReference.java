@@ -219,7 +219,7 @@ final class PairReference {
     private static void renderPlay(NativeLevel level) throws Exception {
         int[] origin=level.cameraView(412,540);
         int[] frame=new int[412*540];
-        level.renderInto(origin[0],origin[1],412,540,frame);
+        level.renderInto(origin[0],origin[1],412,540,false,frame);
         require(Arrays.equals(frame,level.render(origin[0],origin[1],412,540)),"Play frame buffers differ");
     }
 
@@ -353,6 +353,12 @@ final class PairReference {
 
     private static void checkPlay(NativeLevel level, PlayHud hud) throws Exception {
         require(Arrays.equals(level.playerAnchor(),new float[]{-5831,-33}),"Unexpected play spawn");
+        int[] wide=level.cameraView(1199,553);
+        int[] sampled=new int[600*277];
+        level.renderInto(wide[0],wide[1],1199,553,true,sampled);
+        int[] full=level.render(wide[0],wide[1],1199,553);
+        for (int y=0;y<553;y+=2) for (int x=0;x<1199;x+=2)
+            require(sampled[(y/2)*600+x/2]==full[y*1199+x],"Reduced detail changed the visible world");
         require(Arrays.equals(level.cameraView(412,540),new int[]{-5831-206,-98-270}),
                 "Camera must start on the body centre: "+Arrays.toString(level.cameraView(412,540)));
         NativeLevel.Progress initial=level.progress();

@@ -70,6 +70,17 @@ void synthetic() {
     draw_scenery(phone,{-5000,-277,1200,554},wide.back,[&](const std::string&) -> const Image& {return fill;});
     check(phone.pixels[277*1200].b==180 && phone.pixels[278*1200-1].b==180,
           "screen-space water tint must reach both sides on a wide phone");
+    auto tint=split_scenery({{"player",1,1,false,{}},{"water",0,1,false,{still(-401,-100,800,200)}}},"player");
+    int reads=0;
+    auto sample=[&](const std::string&) -> const Image& { ++reads; return fill; };
+    draw_scenery(phone,{-5000,-277,1200,554},tint.front,sample);
+    int loaded=reads;
+    draw_scenery(phone,{-4900,-270,1200,554},tint.front,sample);
+    check(loaded>0 && loaded==reads,"scrolling horizontally must not repaint a fixed wide gradient");
+    Image original(800,600);
+    draw_scenery(original,{-4300,-300,800,600},tint.front,sample);
+    check(original.pixels[300*800].b==180 && !original.pixels[301*800-1].a,
+          "rotating back from wide mode must restore the original strip origin and width");
 
     // A 2x1 strip rotated +90 degrees about its anchor turns counter-clockwise on a y-down screen.
     Image strip(2,1);

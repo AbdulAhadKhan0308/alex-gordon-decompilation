@@ -5,6 +5,8 @@ import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.Paint;
+import android.graphics.PorterDuff;
+import android.graphics.PorterDuffXfermode;
 import android.graphics.Rect;
 import android.graphics.RectF;
 import android.os.SystemClock;
@@ -36,20 +38,25 @@ abstract class MenuScreen extends ViewGroup {
         private final BitmapFont font;
         private final Bitmap sheet;
         private final int columns;
-        private final String label;
-        private final int textWidth;
+        private String label;
+        private int textWidth;
 
         Action(String label,Bitmap sheet,int columns,BitmapFont font,Runnable click) {
             super(MenuScreen.this.getContext());
-            this.label=label; this.sheet=sheet; this.columns=columns; this.font=font;
-            textWidth=font.width(label);
-            setText(label);
+            this.sheet=sheet; this.columns=columns; this.font=font;
+            label(label);
             setAllCaps(false);
             setBackground(null);
             setPadding(0,0,0,0);
             setStateListAnimator(null);
             setOnClickListener(v -> click.run());
             addView(this);
+        }
+
+        void label(String text) {
+            label=text;
+            textWidth=font.width(label);
+            setText(label);
         }
 
         @Override protected void onDraw(Canvas c) {
@@ -108,9 +115,10 @@ abstract class MenuScreen extends ViewGroup {
         if (unit<=0) return;
         int save=canvas.save();
         canvas.scale(unit,unit);
-        scene(canvas,SystemClock.uptimeMillis()-start);
+        long elapsed=SystemClock.uptimeMillis()-start;
+        scene(canvas,elapsed);
         canvas.restoreToCount(save);
-        if (isShown() && hasWindowFocus()) postInvalidateDelayed(40);
+        if (animated(elapsed) && isShown() && hasWindowFocus()) postInvalidateDelayed(40);
     }
 
     @Override public void onWindowFocusChanged(boolean focused) {
@@ -120,6 +128,7 @@ abstract class MenuScreen extends ViewGroup {
 
     abstract void arrange();
     abstract void scene(Canvas c,long elapsed);
+    boolean animated(long elapsed) { return false; }
 
     void draw(Canvas c,String id,float x,float y,float width,float height) {
         dest.set(x,y,x+width,y+height);
@@ -138,8 +147,67 @@ abstract class MenuScreen extends ViewGroup {
         c.drawBitmap(image,source,dest,paint);
     }
 
+    void rows(Canvas c,String id,int from,int to,float x,float y,float width,float height) {
+        Bitmap image=art.images.get(id);
+        source.set(0,from,image.getWidth(),to);
+        dest.set(x,y,x+width,y+height);
+        c.drawBitmap(image,source,dest,paint);
+    }
+
     void centered(Canvas c,BitmapFont font,String label,float x,float y) {
         font.draw(c,paint,label,Math.round(x)-font.width(label)/2,Math.round(y)+font.ascent/2);
+    }
+
+    static final class Choices extends MenuScreen {
+        private final String title;
+        private final String[] labels;
+        private final Action[] rows;
+        private final Action close,prev,next;
+        private int offset;
+
+        Choices(Context context,ScreenArt art,String title,String[] labels,java.util.function.IntConsumer select,
+                Runnable dismiss) {
+            super(context,art);
+            this.title=title;
+            this.labels=labels;
+            setContentDescription(title);
+            setBackgroundColor(0x66000000);
+            rows=new Action[Math.min(4,labels.length)];
+            for (int i=0;i<rows.length;i++) {
+                int row=i;
+                rows[i]=new Action("",select==null ? null : art.images.get("big_button"),3,art.font,
+                        () -> { if (select!=null) select.accept(offset+row); });
+                if (select==null) { rows[i].setFocusable(false); rows[i].setClickable(false); }
+            }
+            Bitmap sheet=art.images.get("button_small");
+            close=new Action("Close",sheet,3,art.font,dismiss);
+            prev=new Action("Back",sheet,3,art.font,() -> page(offset-rows.length));
+            next=new Action("Next",sheet,3,art.font,() -> page(offset+rows.length));
+            page(0);
+        }
+
+        private void page(int start) {
+            offset=start;
+            for (int i=0;i<rows.length;i++) {
+                if (i+start<labels.length) rows[i].label(labels[start+i]);
+                rows[i].setVisibility(i+start<labels.length ? VISIBLE : INVISIBLE);
+            }
+            prev.setVisibility(start>0 ? VISIBLE : INVISIBLE);
+            next.setVisibility(start+rows.length<labels.length ? VISIBLE : INVISIBLE);
+        }
+
+        @Override void arrange() {
+            for (int i=0;i<rows.length;i++)
+                place(rows[i],w/2-179,h/2-105+60*i,358,56);
+            place(close,w/2-74,h/2+144,148,60);
+            place(prev,w/2-210,h/2+144,130,60);
+            place(next,w/2+80,h/2+144,130,60);
+        }
+
+        @Override void scene(Canvas c,long t) {
+            draw(c,"dialog_big",w/2-284,h/2-267,568,533);
+            centered(c,art.font,title,w/2,h/2-139);
+        }
     }
 
     static final class Prompt extends MenuScreen {
@@ -246,11 +314,43 @@ abstract class MenuScreen extends ViewGroup {
         }
     }
 
+    static final class Startup extends MenuScreen {
+        private int percent;
+
+        Startup(Context context,ScreenArt art) {
+            super(context,art);
+            setContentDescription("Loading game");
+        }
+
+        void progress(int value) {
+            percent=value;
+            invalidate();
+        }
+
+        @Override void scene(Canvas c,long t) {
+            if (w>800 || h>600) {
+                draw(c,"ambient",0,0,w,h);
+                c.drawColor(0x66000000);
+            }
+            c.translate(w/2-400,h/2-300);
+            piece(c,"sprBack");
+            ScreenArt.Piece bar=art.layout.get("loadingBar");
+            int save=c.save();
+            c.clipRect(bar.x,bar.y,bar.x+bar.w*percent/100f,bar.y+bar.h);
+            piece(c,"loadingBar");
+            c.restoreToCount(save);
+            centered(c,art.font,art.labels.get("txtLoading"),bar.x+bar.w/2f,bar.y+bar.h/2f);
+        }
+
+        @Override void arrange() {}
+    }
+
     static final class Home extends MenuScreen {
         private final List<Action> actions=new ArrayList<>();
         private final Action player;
         private final String greeting;
         private final String[] buttons={"btnStart","btnOptions","btnScore","btnShop","btnExit"};
+        private final PorterDuffXfermode light=new PorterDuffXfermode(PorterDuff.Mode.ADD);
 
         Home(Context context,ScreenArt art,String name,Consumer<String> select) {
             super(context,art);
@@ -261,18 +361,21 @@ abstract class MenuScreen extends ViewGroup {
             setContentDescription("Main menu");
         }
 
+        @Override boolean animated(long elapsed) { return true; }
+
         @Override void arrange() {
             boolean tall=h>=985;
             float zoom=tall ? Math.min(2.15f,(bottom-515)/380) : Math.min(1.25f,(bottom-top)/565);
             float y=tall ? (bottom+510-367*zoom)/2 : top+16;
             for (int i=0;i<actions.size();i++) {
                 ScreenArt.Piece p=art.layout.get(buttons[i]);
-                float height=(i==0 ? 95 : 65)*zoom;
+                float height=(tall ? (i==0 ? 95 : 65) : p.h)*zoom;
                 float width=Math.abs(p.w)*zoom;
-                place(actions.get(i),tall ? (w-width)/2 : left+Math.max(0,p.x),y,width,height);
+                place(actions.get(i),tall ? (w-width)/2 : left+Math.max(0,p.x),
+                        tall ? y : top+Math.max(p.y,15)*zoom,width,height);
                 y+=height+(i==0 ? 12 : 0);
             }
-            place(player,right-292,top+33,292,42);
+            place(player,right-292,top+29,292,58);
         }
 
         @Override void scene(Canvas c,long t) {
@@ -297,22 +400,41 @@ abstract class MenuScreen extends ViewGroup {
             float bob=(float)Math.sin(t*.0019)*5;
             draw(c,"wave2",0,451+bob,w,68);
             draw(c,"wave1",0,455-bob,w,68);
+            paint.setXfermode(light);
+            paint.setAlpha(110);
+            draw(c,"caustics",-10+bob,472-bob,w+20,h-465);
+            paint.setXfermode(null);
+            paint.setAlpha(255);
             for (Map.Entry<String,ScreenArt.Piece> entry:art.layout.entrySet()) {
                 String id=entry.getKey();
                 if (id.startsWith("palm") || id.startsWith("leaf") || id.equals("menu_palm")) {
                     ScreenArt.Piece p=entry.getValue();
-                    draw(c,p.image,p.x+(p.x>424 ? w-800 : 0),p.y,p.w,p.h);
+                    float x=p.x+(p.x>424 ? w-800 : 0);
+                    int leaf=c.save();
+                    if (!id.equals("menu_palm")) c.rotate((float)Math.sin(t*.00085+p.x)*2,x+p.w*.5f,p.y);
+                    draw(c,p.image,x,p.y,p.w,p.h);
+                    c.restoreToCount(leaf);
                 }
             }
             piece(c,"hero_body");
             if (t%2900>2750) piece(c,"hero_eyes");
+            paint.setAlpha(119);
+            for (int i=0;i<20;i++) {
+                float x=(i*67+t*.04f)%(w+190)-100;
+                float y=523+(h-542)*(.48f+.28f*(float)Math.sin(.002*t+i*.6f));
+                draw(c,"fish1_body",x,y,11,5);
+            }
+            paint.setAlpha(255);
             for (int i=0;i<5;i++) {
                 float x=(i*213+t*.028f)%(w+50)-50;
                 float y=528+(h-550)*(.45f+.35f*(float)Math.sin(t*.002+i));
                 draw(c,"fish_big",x,y,44,26);
             }
             draw(c,"welcome_board",right-292,top,292,151);
-            centered(c,art.font,greeting,right-146,top+27);
+            float fit=Math.min(1,251f/art.font.width(greeting));
+            c.translate(right-146,top+27);
+            c.scale(fit,fit);
+            centered(c,art.font,greeting,0,0);
         }
     }
 
@@ -340,11 +462,15 @@ abstract class MenuScreen extends ViewGroup {
             invalidate();
         }
 
+        @Override boolean animated(long elapsed) { return true; }
         @Override void arrange() { place(ready,w*.49f-170,h*.875f-45,340,90); }
         @Override void scene(Canvas c,long t) {
-            draw(c,"back",0,0,w,h);
+            float sx=Math.max(w/800,Math.min(h/600,2)),x=w*.49f-392*sx;
+            draw(c,"back",x,0,sx*800,h);
             int saved=c.save();
-            c.translate(w/2-400,(h-600)*.28f);
+            float tipScale=h>900 ? 1.23f : 1;
+            c.translate(w/2-400*tipScale,(h-600)*.28f);
+            c.scale(tipScale,tipScale);
             draw(c,"tutwindow",100,100,605,156);
             if (art.images.containsKey("tip")) draw(c,"tip",116,116,124,124);
             int lineY=178-(load.lines.size()-1)*11;
@@ -354,9 +480,11 @@ abstract class MenuScreen extends ViewGroup {
             }
             float bounce=(float)Math.abs(Math.sin(t*.005))*8;
             c.restoreToCount(saved);
-            draw(c,"hamster",w/2-103,h*.825f-205-bounce,204,205+bounce);
+            float zoom=Math.min(1.7f,h/600);
+            draw(c,"hamster",w/2-103*zoom,h*.825f-205*zoom-bounce,204*zoom,205*zoom+bounce);
             saved=c.save();
-            c.scale(w/800,h/600);
+            c.translate(x,0);
+            c.scale(sx,h/600);
             c.clipRect(256,512,256+2.72f*percent,538);
             piece(c,"sprBar");
             c.restoreToCount(saved);
@@ -374,6 +502,7 @@ abstract class MenuScreen extends ViewGroup {
             setContentDescription("Campaign complete");
         }
 
+        @Override boolean animated(long elapsed) { return true; }
         @Override void arrange() { place(done,w/2-195,bottom-78,390,78); }
 
         @Override void scene(Canvas c,long t) {

@@ -224,7 +224,7 @@ void draw_parallelogram(Image& out, Rect view, const Tile& t, const Image& img, 
     int x0=edge(*std::min_element(xs,xs+4)-view.x,view.w), x1=edge(*std::max_element(xs,xs+4)-view.x+1,view.w);
     int y0=edge(*std::min_element(ys,ys+4)-view.y,view.h), y1=edge(*std::max_element(ys,ys+4)-view.y+1,view.h);
     const Shader shade(t);
-    for (int y=y0; y<y1; ++y) {
+    for (int y=out.first_sample(y0); y<y1; y+=out.step()) {
         double py=y+0.5+view.y-p00y;
         // u and v are linear along the row; visit only the span where both can lie in [0,1), plus a pixel
         // either side, and keep the exact per-pixel test.
@@ -243,7 +243,7 @@ void draw_parallelogram(Image& out, Rect view, const Tile& t, const Image& img, 
         int xa=std::max(x0,int(std::floor(std::max(lo+shift,-1e9)))-1);
         int xb=std::min(x1,int(std::ceil(std::min(hi+shift,1e9)))+2);
         Pixel* row=out.pixels.data()+std::size_t(y)*out.w;
-        for (int x=xa; x<xb; ++x) {
+        for (int x=out.first_sample(xa); x<xb; x+=out.step()) {
             double px=x+0.5+view.x-p00x;
             double u=(px*by-py*bx)/det, v=(ax*py-ay*px)/det;
             if (u<0 || u>=1 || v<0 || v>=1) continue;
@@ -478,13 +478,13 @@ void draw_tiles(Image& out, Rect view, const std::vector<Tile>& tiles, const Loa
             sxs[x-x0]=sx;
         }
         const Shader shade(t);
-        for (int y=y0; y<y1; ++y) {
+        for (int y=out.first_sample(y0); y<y1; y+=out.step()) {
             double v=(y+0.5-top)/t.height;
             int sy=t.repeat ? wrap(int(std::floor(y+0.5+view.y)),img.h) : int(v*img.h);
             if (t.flip_y) sy=img.h-1-sy;
             const Pixel* texels=img.pixels.data()+std::size_t(sy)*img.w;
             Pixel* row=out.pixels.data()+std::size_t(y)*out.w;
-            for (int x=x0; x<x1; ++x) {
+            for (int x=out.first_sample(x0); x<x1; x+=out.step()) {
                 Pixel s=texels[sxs[x-x0]];
                 if (s.a) over(row[x],shade(s,us[x-x0],v),t.light);
             }

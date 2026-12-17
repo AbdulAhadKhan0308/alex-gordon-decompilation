@@ -9,6 +9,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.function.IntConsumer;
 import org.xmlpull.v1.XmlPullParser;
 import org.xmlpull.v1.XmlPullParserException;
 
@@ -16,6 +17,7 @@ import org.xmlpull.v1.XmlPullParserException;
 final class ScreenArt {
     static final String HOME="mnMainMenu", ISLAND="mnShop", LOAD="mnLoadLevel", MAP="mnMapMenu", WIN="mnWin";
     static final String RESULTS="dlgLevelUp", BONUS_RESULTS="dlgBonusComplete";
+    private static final String START="mnLoading";
     static final String[] PARTS={"home","land","ship","veran"};
 
     static final class Piece {
@@ -81,7 +83,7 @@ final class ScreenArt {
                     } else if ("MENU_MODULE".equals(name) || "DLG_MODULE".equals(name)) {
                         if (xml.next()!=XmlPullParser.TEXT) throw new IOException("Missing menu identifier");
                         String id=xml.getText().trim();
-                        if (id.equals(HOME) || id.equals(LOAD) || id.equals(ISLAND) || id.equals(MAP) ||
+                        if (id.equals(HOME) || id.equals(LOAD) || id.equals(START) || id.equals(ISLAND) || id.equals(MAP) ||
                                 id.equals(WIN) || id.equals(RESULTS) || id.equals(BONUS_RESULTS)) {
                             layout=new LinkedHashMap<>();
                             layouts.put(id,layout);
@@ -126,6 +128,10 @@ final class ScreenArt {
     final Book book;
 
     private ScreenArt(GameFolder folder,String menu) throws IOException {
+        this(folder,menu,null);
+    }
+
+    private ScreenArt(GameFolder folder,String menu,IntConsumer progress) throws IOException {
         book=folder.book();
         layout=book.layouts.get(menu);
         if (layout==null) throw new IOException("Missing menu in Resources.xml: "+menu);
@@ -133,12 +139,14 @@ final class ScreenArt {
         small=menu.equals(MAP) ? folder.font("stage_name") :
                 menu.equals(ISLAND) || menu.equals(HOME) || menu.equals(RESULTS) || menu.equals(BONUS_RESULTS) ?
                 folder.font("statistic-dark") : null;
+        int n=0;
         for (Map.Entry<String,Piece> entry:layout.entrySet()) {
+            if (progress!=null) progress.accept(n++*95/layout.size());
             Piece p=entry.getValue();
             if (p.label!=null && !p.label.isEmpty()) labels.put(entry.getKey(),book.text(p.label));
             if (p.image==null || p.image.isEmpty() || p.image.equals("bonus_glow")) continue;
             if (menu.equals(LOAD) && p.image.startsWith("loading")) continue;
-            if (menu.equals(MAP) && (entry.getKey().equals("sprTips") || entry.getKey().equals("btnPlay"))) continue;
+            if (menu.equals(MAP) && entry.getKey().equals("btnPlay")) continue;
             if (menu.equals(ISLAND) && (entry.getKey().matches("spr_(home|land|veran|ship)0[1-5]") ||
                     entry.getKey().startsWith("spr_icon_"))) continue;
             add(folder,p.image);
@@ -164,10 +172,18 @@ final class ScreenArt {
         for (String id:ids) if (!layout.containsKey(id)) throw new IOException("Missing screen item: "+id);
     }
 
-    static ScreenArt home(GameFolder folder) throws IOException {
-        ScreenArt art=new ScreenArt(folder,HOME);
+    static ScreenArt startup(GameFolder folder) throws IOException {
+        ScreenArt art=new ScreenArt(folder,START);
+        art.require("sprBack","loadingBar","txtLoading");
+        art.images.put("ambient",Bitmap.createScaledBitmap(art.images.get("loading_back"),20,15,true));
+        return art;
+    }
+
+    static ScreenArt home(GameFolder folder,IntConsumer progress) throws IOException {
+        ScreenArt art=new ScreenArt(folder,HOME,progress);
         art.require("btnStart","btnOptions","btnScore","btnShop","btnExit","btnWelcome","welcome","hero_body","hero_eyes");
         art.panel(folder);
+        art.add(folder,"big_button");
         art.labels.put("greeting",art.book.text("welcome"));
         art.labels.put("quit",art.book.text("quit_game?"));
         return art;
@@ -214,11 +230,19 @@ final class ScreenArt {
 
     static String tier(String part,int n) { return part+"0"+n; }
 
+    private void offers(PlaySave save) throws IOException {
+        for (String part:PARTS) {
+            int level=save.upgrade(part);
+            if (level<5) offers.put(part,new Upgrade(book,part,level+1));
+        }
+    }
+
     static ScreenArt island(GameFolder folder,PlaySave save) throws IOException {
         ScreenArt art=new ScreenArt(folder,ISLAND);
         art.require("back","spr_land_back","spr_plate","spr_palm","button_next","button_menu","spr_scores");
         art.add(folder,"shop_gray");
         art.add(folder,"shop_red");
+        art.offers(save);
         for (String part:PARTS) {
             int level=save.upgrade(part);
             if (level>0) {
@@ -227,22 +251,25 @@ final class ScreenArt {
                 art.add(folder,key);
             }
             art.require("spr_btn_"+part,"spr_icon_"+part);
-            if (level<5) art.offers.put(part,new Upgrade(art.book,part,level+1));
             art.add(folder,"small_"+tier(part,Math.min(5,level+1)));
         }
         art.labels.put("help",art.book.text("tu_shop"));
         return art;
     }
 
-    static ScreenArt map(GameFolder folder) throws IOException {
+    static ScreenArt map(GameFolder folder,PlaySave player) throws IOException {
         ScreenArt art=new ScreenArt(folder,MAP);
         art.require("top","bottom","btnMenu","btnPlay","btnTrophy","btnPrev","btnNext");
         for (String key:new String[]{"map00","map01","map02","point_enable","point_disable","dot",
                 "point_bonus1","point_bonus2","empty_star","full_star","flag_small","flag_stock"})
             art.images.put(key,folder.picture("design0/"+key));
         art.images.put("traveler",folder.picture("objects/hero/normal/idle1"));
+        art.images.put("running",folder.picture("objects/hero/normal/run"));
+        art.add(folder,"superstar");
+        art.add(folder,"big_button");
         for (String id:new String[]{"stage","level","map_not_available","txtBuyNotStar","txtBuyLevelMsg0","txtBuyLevelMsg1"})
             art.labels.put(id,art.book.text(id));
+        art.offers(player);
         for (GameFolder.Stop stop:folder.route().stops.values()) art.labels.put(stop.id,art.book.text("map"+stop.id));
         return art;
     }

@@ -34,6 +34,8 @@ final class PlaySurface extends View {
     private long clock;
     private NativeLevel.Progress progress;
     private Bitmap frame;
+    private boolean halfDetail;
+    private int slowFrames,fastFrames;
     // Two reusable frames: the worker fills one buffer while the other bitmap is on screen.
     private final int[][] buffers = new int[2][];
     private final Bitmap[] bitmaps = new Bitmap[2];
@@ -139,6 +141,22 @@ final class PlaySurface extends View {
         });
     }
 
+    @Override protected void onSizeChanged(int w,int h,int oldW,int oldH) {
+        halfDetail=false;
+        slowFrames=fastFrames=0;
+    }
+
+    // Use a smaller raster only after sustained slow draws. Don't crop the view or slow down simulation.
+    private void adapt(long renderMs) {
+        if (halfDetail) {
+            fastFrames=renderMs<=4 ? fastFrames+1 : 0;
+            if (fastFrames>=90) { halfDetail=false; slowFrames=fastFrames=0; }
+        } else {
+            slowFrames=Math.max(0,slowFrames+(renderMs>=18 ? 1 : -1));
+            if (slowFrames>=8) { halfDetail=true; slowFrames=fastFrames=0; }
+        }
+    }
+
     private void pump() {
         if (!running || busy) return;
         if (getWidth()==0 || getHeight()==0) { postOnAnimation(pump); return; }
@@ -158,9 +176,11 @@ final class PlaySurface extends View {
         final boolean retry=respawn, replay=restart;
         respawn=restart=false;
         final int target=slot;
-        if (buffers[target]==null || bitmaps[target].getWidth()!=w || bitmaps[target].getHeight()!=h) {
-            buffers[target]=new int[w*h];
-            bitmaps[target]=Bitmap.createBitmap(w,h,Bitmap.Config.ARGB_8888);
+        boolean half=halfDetail;
+        int bw=half ? (w+1)/2 : w,bh=half ? (h+1)/2 : h;
+        if (buffers[target]==null || bitmaps[target].getWidth()!=bw || bitmaps[target].getHeight()!=bh) {
+            buffers[target]=new int[bw*bh];
+            bitmaps[target]=Bitmap.createBitmap(bw,bh,Bitmap.Config.ARGB_8888);
         }
         final int[] pixels=buffers[target];
         final Bitmap next=bitmaps[target];
@@ -173,13 +193,17 @@ final class PlaySurface extends View {
                 NativeLevel.Progress nextProgress=level.progress();
                 saveProgress(nextProgress,replay);
                 int[] origin=level.cameraView(w,h);
-                level.renderInto(origin[0],origin[1],w,h,pixels);
+                long started=SystemClock.uptimeMillis();
+                level.renderInto(origin[0],origin[1],w,h,half,pixels);
+                long renderMs=SystemClock.uptimeMillis()-started;
                 post(() -> {
                     busy=false;
                     if (closed) return;
-                    if (running) audio.play(nextProgress.sounds);
-                    // On the UI thread, into the bitmap that is not on screen.
-                    next.setPixels(pixels,0,w,0,0,w,h);
+                    if (running) {
+                        adapt(renderMs);
+                        audio.play(nextProgress.sounds);
+                    }
+                    next.setPixels(pixels,0,bw,0,0,bw,bh);
                     frame=next;
                     slot=target^1;
                     invalidate();
@@ -203,7 +227,11 @@ final class PlaySurface extends View {
                                 ". Lives "+progress.lives+". Hearts "+progress.health+"."+
                                 (progress.swimming() ? " Oxygen "+progress.airPermille/10+"%." : "")+state);
                     }
-                    if (running) postOnAnimation(pump);
+                    if (running) {
+                        // If drawing already used a full frame, don't wait a second vsync to begin the next.
+                        if (SystemClock.uptimeMillis()-now>=16) post(pump);
+                        else postOnAnimation(pump);
+                    }
                 });
             } catch (IOException e) {
                 post(() -> {

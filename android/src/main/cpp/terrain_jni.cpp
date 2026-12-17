@@ -88,7 +88,7 @@ void store(Scene& s, const std::string& key, ag::Image image) {
 }
 
 // Draws the Play frame for a world viewport into the scene's reused image.
-const ag::Image& play_frame(Scene& s, jint x, jint y, jint w, jint h) {
+const ag::Image& play_frame(Scene& s, jint x, jint y, jint w, jint h, bool half=false) {
     if (!s.game) throw std::runtime_error("Play frames require Play mode");
     if (w<=0 || h<=0 || w>4096 || h>4096 || jlong(w)*h > 2*1024*1024 ||
         std::abs(jlong(x))>10000000 || std::abs(jlong(y))>10000000)
@@ -100,6 +100,7 @@ const ag::Image& play_frame(Scene& s, jint x, jint y, jint w, jint h) {
     };
     if (!s.frame || s.frame->w!=w || s.frame->h!=h) s.frame.emplace(w,h);
     else std::fill(s.frame->pixels.begin(),s.frame->pixels.end(),ag::Pixel{});
+    s.frame->half_samples=half;
     // Each scroll group caches its own layer-space render; actors are redrawn every frame.
     ag::draw_game(*s.frame,{x,y,w,h},*s.game,texture);
     return *s.frame;
@@ -429,15 +430,23 @@ Java_org_alexgordon_terrain_NativeLevel_pixels(JNIEnv* env, jclass, jlong handle
 // The Play loop's path: draws into the reused frame and packs straight into the caller's array.
 extern "C" JNIEXPORT void JNICALL
 Java_org_alexgordon_terrain_NativeLevel_pixelsInto(JNIEnv* env, jclass, jlong handle, jint x, jint y, jint w, jint h,
-                                                   jintArray out) {
+                                                   jboolean half, jintArray out) {
     jni<int>(env,0,[&] {
         auto& s=scene(handle);
-        if (!out || env->GetArrayLength(out)<jlong(w)*h) throw std::runtime_error("frame buffer too small");
-        const auto& img=play_frame(s,x,y,w,h);
+        auto size=[&](jlong n) { return half ? (n+1)/2 : n; };
+        if (!out || env->GetArrayLength(out)<size(w)*size(h)) throw std::runtime_error("frame buffer too small");
+        const auto& img=play_frame(s,x,y,w,h,half);
         auto* dst=static_cast<jint*>(env->GetPrimitiveArrayCritical(out,nullptr));
         if (!dst) return 0;
         const ag::Pixel* src=img.pixels.data();
-        for (std::size_t i=0, n=img.pixels.size(); i<n; ++i) dst[i]=jint(argb(src[i]));
+        if (half) {
+            std::size_t i=0;
+            for (int row=0;row<h;row+=2)
+                for (int col=0;col<w;col+=2)
+                    dst[i++]=jint(argb(src[std::size_t(row)*w+col]));
+        } else {
+            for (std::size_t i=0, n=img.pixels.size(); i<n; ++i) dst[i]=jint(argb(src[i]));
+        }
         env->ReleasePrimitiveArrayCritical(out,dst,0);
         return 1;
     });

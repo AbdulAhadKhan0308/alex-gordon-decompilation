@@ -38,6 +38,10 @@ struct Image {
     int w, h;
     std::vector<Pixel> pixels;
     Image(int width, int height);
+    // A slow display may request only the even samples. Coordinates and static caches stay full size.
+    bool half_samples{};
+    int step() const { return half_samples ? 2 : 1; }
+    int first_sample(int x) const { return half_samples ? x+(x&1) : x; }
 };
 void apply_mask(Image& color, const Bytes& tga);
 // Uncompressed colour-mapped (8-bit index), true-colour (24/32-bit) or grayscale TGA. Grayscale becomes opaque gray.
@@ -57,6 +61,13 @@ void composite(Image& target, const Image& source, int source_x, int source_y);
 inline void blend_over(Pixel& dst, Pixel src) {
     if (src.a == 0) return;
     if (dst.a == 0 || src.a == 255) { dst = src; return; }
+    if (dst.a==255) {
+        // With an opaque destination, the common alpha factor cancels exactly.
+        unsigned s=src.a,d=255-s;
+        auto channel=[&](unsigned x,unsigned y) { return std::uint8_t((x*s+y*d+127)/255); };
+        dst={channel(src.r,dst.r),channel(src.g,dst.g),channel(src.b,dst.b),255};
+        return;
+    }
     unsigned s = src.a*255u, d = dst.a*(255u-src.a), a = s+d;
     auto blend = [&](unsigned x, unsigned y) { return std::uint8_t((x*s + y*d + a/2)/a); };
     dst = {blend(src.r,dst.r),blend(src.g,dst.g),blend(src.b,dst.b),std::uint8_t((a+127)/255)};

@@ -10,18 +10,22 @@ import android.graphics.Bitmap;
 import android.graphics.Rect;
 import android.net.Uri;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
 import android.os.SystemClock;
 import android.view.InputDevice;
 import android.view.KeyEvent;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.Window;
 import android.view.accessibility.AccessibilityNodeInfo;
 import android.widget.Button;
 import java.util.ArrayList;
 import java.util.concurrent.Callable;
 import java.util.concurrent.FutureTask;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 
 /** Runs on an Android device after the user has chosen the original data folder once. */
 public final class TerrainCheck extends Instrumentation {
@@ -101,11 +105,32 @@ public final class TerrainCheck extends Instrumentation {
 
     private void tap(int x,int y) {
         long time=SystemClock.uptimeMillis();
-        for (int action:new int[]{MotionEvent.ACTION_DOWN,MotionEvent.ACTION_UP}) {
-            MotionEvent e=MotionEvent.obtain(time,SystemClock.uptimeMillis(),action,x,y,0);
-            e.setSource(InputDevice.SOURCE_TOUCHSCREEN);
-            try { sendPointerSync(e); } finally { e.recycle(); }
+        pointer(time,MotionEvent.ACTION_DOWN,x,y);
+        pointer(time,MotionEvent.ACTION_UP,x,y);
+    }
+
+    private void pointer(long time,int action,int x,int y) {
+        MotionEvent e=MotionEvent.obtain(time,SystemClock.uptimeMillis(),action,x,y,0);
+        e.setSource(InputDevice.SOURCE_TOUCHSCREEN);
+        try { sendPointerSync(e); } finally { e.recycle(); }
+    }
+
+    private int sampleRun(Activity activity) {
+        Rect pad=await("Movement pad");
+        AtomicInteger frames=new AtomicInteger();
+        Window.OnFrameMetricsAvailableListener counter=(window,metrics,dropped) -> frames.incrementAndGet();
+        Window window=activity.getWindow();
+        window.addOnFrameMetricsAvailableListener(counter,new Handler(Looper.getMainLooper()));
+        int x=pad.right-pad.width()/8,y=pad.centerY();
+        long start=SystemClock.uptimeMillis();
+        try {
+            pointer(start,MotionEvent.ACTION_DOWN,x,y);
+            SystemClock.sleep(2200);
+        } finally {
+            pointer(start,MotionEvent.ACTION_UP,x,y);
+            window.removeOnFrameMetricsAvailableListener(counter);
         }
+        return Math.round(1000f*frames.get()/(SystemClock.uptimeMillis()-start));
     }
 
     private void tap(String label) {
@@ -115,8 +140,27 @@ public final class TerrainCheck extends Instrumentation {
 
     private void openPause(String id) {
         Rect screen=await("Playable level "+id+". Money");
-        tap(screen.right-40,screen.top+40);
+        float scale=PlayHud.scale(screen.width(),screen.height());
+        tap(screen.right-Math.round(50*scale),screen.top+Math.round(25*scale));
         await("Paused");
+    }
+
+    private void checkScene(Rect screen) {
+        Bitmap image=getUiAutomation().takeScreenshot();
+        PairReference.require(image!=null,"No game screenshot from Android");
+        try {
+            PairReference.require(image.getWidth()==screen.width() && image.getHeight()==screen.height(),
+                    "Game is letterboxed inside the display");
+            for (int x:new int[]{image.getWidth()/32,31*image.getWidth()/32}) {
+                int transitions=0,previous=0;
+                for (int i=1;i<=60;i++) {
+                    int color=image.getPixel(x,image.getHeight()*(i+20)/100);
+                    if (color!=previous) transitions++;
+                    previous=color;
+                }
+                PairReference.require(transitions>20,"Blank panel instead of scenery at x="+x);
+            }
+        } finally { image.recycle(); }
     }
 
     private void resumeResult(GameFolder folder,PlaySave runs,PlaySave player,String id) throws Exception {
@@ -166,6 +210,8 @@ public final class TerrainCheck extends Instrumentation {
         tap("SKIP");
         orient(activity,false);
         Rect game=orient(activity,true);
+        int fps=sampleRun(activity);
+        checkScene(game);
         openPause("1-1");
         tap("Levels");
         tap("Cancel");
@@ -190,8 +236,18 @@ public final class TerrainCheck extends Instrumentation {
         tap("NEXT");
         tap("YES");
         await("Map 1-8");
-        PairReference.require(!player.needsStars(folder.route().stops.get("1-8")),"Bonus was not unlocked");
-        tap("MENU");
+        long deadline=SystemClock.elapsedRealtime()+5000;
+        while (player.needsStars(folder.route().stops.get("1-8"))) {
+            PairReference.require(SystemClock.elapsedRealtime()<deadline,"Bonus was not unlocked");
+            SystemClock.sleep(50);
+        }
+        tap("PLAY");
+        tap("TAP TO PLAY");
+        openPause("1-8");
+        tap("Options");
+        tap("Done");
+        openPause("1-8");
+        tap("Home");
         resumeResult(folder,runs,player,"1-9");
         tap("MENU");
         await("Main menu");
@@ -209,7 +265,7 @@ public final class TerrainCheck extends Instrumentation {
         tap("Close");
         await("Main menu");
         return "; journey: profiles, prologue, dialogue, "+game.width()+"x"+game.height()+
-                " and portrait, results, amulet, map, stars, island, ending";
+                " and portrait, results, amulet, map, stars, island, ending; run sample "+fps+" window fps";
     }
 
     private static void touch(View v, long down, int action, float x, float y) {

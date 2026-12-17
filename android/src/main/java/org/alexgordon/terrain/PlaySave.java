@@ -99,6 +99,7 @@ final class PlaySave {
             change.remove(key+":state");
         }
         NativeLevel.Progress current=level.progress();
+        int previousStars=stars(stage);
         if (current.scored()) {
             String best=slot(stage)+":best";
             int previousBest=prefs.getInt(best,0);
@@ -108,8 +109,9 @@ final class PlaySave {
                 if (score()>Integer.MAX_VALUE-improvement) throw new IOException("Invalid total score");
                 change.putInt(best,current.stageEarnings).putInt(key+":earned",score()+improvement);
             }
-            change.putInt(slot(stage)+":bestStars",Math.max(stars(stage),current.resultStars()));
-        }
+            change.putInt(slot(stage)+":bestStars",Math.max(previousStars,current.resultStars()));
+        } else if (previousStars>=0 && !prefs.contains(slot(stage)+":bestStars"))
+            change.putInt(slot(stage)+":bestStars",previousStars);
         change.putString(key,stage).putString(slot(stage),encoded)
                 .putInt(slot(stage)+":stars",current.outcome==NativeLevel.COMPLETE ? current.resultStars() : -1);
         if (!change.commit())

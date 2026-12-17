@@ -38,6 +38,8 @@ final class ResultScreen extends MenuScreen {
         place(button,w/2-400+p.x,h/2-300+p.y,p.w,p.h);
     }
 
+    @Override boolean animated(long elapsed) { return bonus && elapsed<stars*65L; }
+
     @Override void arrange() {
         button(menu,"btnMenu");
         button(next,"btnNextLevel");

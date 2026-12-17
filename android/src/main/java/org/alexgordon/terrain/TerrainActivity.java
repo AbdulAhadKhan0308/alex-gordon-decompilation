@@ -170,7 +170,8 @@ public class TerrainActivity extends Activity {
                 if (!data.has("maps/map1-1.map")) throw new IOException("Select data, not the maps folder.");
                 List<String> available=data.stages();
                 GameFolder.Route world=data.route();
-                boolean full=!available.isEmpty() && data.has("images/menu/sky_back.jpg") && data.has("images/buttons/knopka.jpg");
+                boolean full=available.contains(GameFolder.FIRST) && data.has("images/menu/sky_back.jpg") &&
+                        data.has("images/buttons/knopka.jpg");
                 runOnUiThread(() -> {
                     if (ticket!=generation) return;
                     try {
@@ -185,7 +186,7 @@ public class TerrainActivity extends Activity {
                     folder=uri; source=data; stages=available; route=world; themed=full;
                     playerKey="player:"+uri;
                     save=new PlaySave(prefs,uri,prefs.getInt(playerKey,0));
-                    if (full && (state==null || !state.getBoolean("viewer"))) home();
+                    if (full && (state==null || !state.getBoolean("viewer"))) home(true,null);
                     else viewer(state);
                 });
             } catch (IOException | SecurityException | IllegalArgumentException e) {
@@ -219,7 +220,9 @@ public class TerrainActivity extends Activity {
         return true;
     }
 
-    private void home() {
+    private void home() { home(false,null); }
+
+    private void home(boolean opening,Runnable onReady) {
         if (!themed) { viewer(null); return; }
         releaseLevel();
         int ticket=++generation;
@@ -228,11 +231,22 @@ public class TerrainActivity extends Activity {
         boolean needMusic=menuAudio==null;
         worker.execute(() -> {
             try {
-                ScreenArt art=ScreenArt.home(data);
+                boolean splash=opening && data.has("images/menu/loading_back.jpg");
+                if (splash) {
+                    ScreenArt startup=ScreenArt.startup(data);
+                    runOnUiThread(() -> {
+                        if (ticket==generation) show(new MenuScreen.Startup(this,startup));
+                    });
+                }
+                ScreenArt art=data.home(!splash ? null : percent -> runOnUiThread(() -> {
+                    if (ticket==generation && display.getChildAt(0) instanceof MenuScreen.Startup)
+                        ((MenuScreen.Startup)display.getChildAt(0)).progress(percent);
+                }));
                 PlayAudio music=needMusic ? new PlayAudio(getApplicationContext(),data,"menu",prefs) : null;
                 runOnUiThread(() -> {
                     if (!openMenu(ticket,music)) return;
                     show(new MenuScreen.Home(this,art,save.name(),this::selectHome));
+                    if (onReady!=null) onReady.run();
                 });
             } catch (IOException | SecurityException | IllegalArgumentException e) {
                 runOnUiThread(() -> {
@@ -278,12 +292,22 @@ public class TerrainActivity extends Activity {
         prompt(art,art.labels.get("quit"),true,this::finish);
     }
 
+    private void choices(String title,String[] labels,java.util.function.IntConsumer choose) {
+        ScreenArt art=((MenuScreen)display.getChildAt(0)).art;
+        Dialog dialog=panel();
+        dialog.setContentView(new MenuScreen.Choices(this,art,title,labels,choose==null ? null : index -> {
+            dialog.dismiss();
+            choose.accept(index);
+        },dialog::dismiss));
+        dialog.show();
+    }
+
     private void players() {
         int count=prefs.getInt(playerKey+":count",1);
         String[] names=new String[count+1];
         for (int i=0;i<count;i++) names[i]=new PlaySave(prefs,folder,i).name();
         names[count]="New player";
-        new AlertDialog.Builder(this).setTitle("Choose a player").setItems(names,(d,index) -> {
+        choices("Choose a player",names,index -> {
             if (index<count) { switchPlayer(index); return; }
             EditText input=new EditText(this);
             input.setSingleLine();
@@ -302,7 +326,7 @@ public class TerrainActivity extends Activity {
                 dialog.dismiss();
                 switchPlayer(index);
             });
-        }).show();
+        });
     }
 
     private void switchPlayer(int index) {
@@ -320,7 +344,7 @@ public class TerrainActivity extends Activity {
             PlaySave entry=players.get(i);
             rows[i]=String.format(Locale.ROOT,"%d.  %s     %,d",i+1,entry.name(),entry.score());
         }
-        new AlertDialog.Builder(this).setTitle("High Score").setItems(rows,null).setPositiveButton("Close",null).show();
+        choices("High Score",rows,null);
     }
 
     private void options() {
@@ -350,10 +374,18 @@ public class TerrainActivity extends Activity {
     private void play() {
         String last=save.stage();
         if (last==null) { newGame(); return; }
+        if (themed) {
+            choices(save.name(),new String[]{"Continue "+last,"Map","New game"},index -> {
+                if (index==0) load(last,null,true);
+                else if (index==1) travel(last,null);
+                else newGame();
+            });
+            return;
+        }
         new AlertDialog.Builder(this).setTitle(save.name())
                 .setPositiveButton("Continue "+last,(dialog,i) -> load(last,null,true))
                 .setNegativeButton("New game",(dialog,i) -> newGame())
-                .setNeutralButton("Map",(dialog,i) -> travel(last,null)).show();
+                .setNeutralButton("Levels",(dialog,i) -> chooseLevel()).show();
     }
 
     private void newGame() {
@@ -521,7 +553,7 @@ public class TerrainActivity extends Activity {
 
     private void complete(String stage,String next,NativeLevel.Progress progress,ScreenArt art) {
         if (themed && !route.main.isEmpty() && stage.equals(route.main.get(route.main.size()-1))) {
-            narrative("epilog0",StoryScreen::ending,() -> { home(); highScores(); });
+            narrative("epilog0",StoryScreen::ending,() -> home(false,this::highScores));
             return;
         }
         int money=save.money(stage,progress);
@@ -579,6 +611,7 @@ public class TerrainActivity extends Activity {
         GameFolder data=source;
         GameFolder.Route world=route;
         List<String> available=stages;
+        PlaySave player=save;
         boolean needMusic=menuAudio==null;
         show(text("Opening map...",18));
         worker.execute(() -> {
@@ -588,28 +621,29 @@ public class TerrainActivity extends Activity {
                     runOnUiThread(() -> {
                         if (ticket!=generation) return;
                         message("No map art available. Use the full data folder for the world map.");
-                        if (carry!=null) load(target,carry,false);
+                        GameFolder.Stop stop=world.stops.get(target);
+                        if (carry!=null && (stop==null || (player.reachable(stop) && !player.needsStars(stop))))
+                            load(target,carry,false);
                         else chooseLevel();
                     });
                     return;
                 }
-                ScreenArt art=ScreenArt.map(data);
+                ScreenArt art=ScreenArt.map(data,player);
                 PlayAudio music=needMusic ? new PlayAudio(getApplicationContext(),data,"menu",prefs) : null;
                 runOnUiThread(() -> {
                     if (!openMenu(ticket,music)) return;
                     show(new TravelScreen(this,art,world,available,save,target,this::home,
-                            () -> island(target,carry),id -> {
+                            id -> island(id,carry),id -> {
                                 GameFolder.Stop stop=world.stops.get(id);
                                 if (!save.reachable(stop)) message(art.labels.get("map_not_available"));
-                                else if (save.needsStars(stop)) buyLevel(art,stop,carry);
+                                else if (save.needsStars(stop)) buyLevel(art,stop);
                                 else if (!save.has(id) || (id.equals(target) && carry!=null)) load(id,carry,false);
-                                else new AlertDialog.Builder(this).setTitle(art.labels.get(id))
-                                        .setPositiveButton("Continue",(d,i) -> load(id,null,true))
-                                        .setNegativeButton("Start level",(d,i) -> load(id,null,false)).show();
+                                else choices(art.labels.get(id),new String[]{"Continue","Start level"},
+                                        index -> load(id,null,index==0));
                             }));
                     GameFolder.Stop stop=world.stops.get(target);
                     if (carry!=null && stop!=null && save.reachable(stop) && save.needsStars(stop) &&
-                            save.starBalance(world)>=stop.cost) buyLevel(art,stop,carry);
+                            save.starBalance(world)>=stop.cost) buyLevel(art,stop);
                 });
             } catch (IOException | SecurityException | IllegalArgumentException e) {
                 failure(ticket,"Cannot load map",e);
@@ -617,7 +651,7 @@ public class TerrainActivity extends Activity {
         });
     }
 
-    private void buyLevel(ScreenArt art,GameFolder.Stop stop,NativeLevel.Progress carry) {
+    private void buyLevel(ScreenArt art,GameFolder.Stop stop) {
         int ticket=generation;
         PlaySave player=save;
         GameFolder.Route world=route;
@@ -629,7 +663,10 @@ public class TerrainActivity extends Activity {
         prompt(art,question,true,() -> worker.execute(() -> {
             try {
                 player.unlock(world,stop);
-                runOnUiThread(() -> { if (ticket==generation) travel(stop.id,carry); });
+                runOnUiThread(() -> {
+                    if (ticket==generation && display.getChildAt(0) instanceof TravelScreen)
+                        ((TravelScreen)display.getChildAt(0)).unlock(stop,player.starBalance(world));
+                });
             } catch (IOException e) {
                 runOnUiThread(() -> { if (ticket==generation) message(e.getMessage()); });
             }
@@ -692,7 +729,11 @@ public class TerrainActivity extends Activity {
                 GameFolder.Route world=data.route();
                 String next=full && world.stops.containsKey(stage) ?
                         world.nextOnMap(stage,available) : data.next(stage,available);
-                ScreenArt.Loading artwork=full ? new ScreenArt.Loading(data,stage) : null;
+                ScreenArt.Loading artwork=full && data.has("images/menu/loading"+stage.substring(0,stage.indexOf('-'))+".jpg") ?
+                        new ScreenArt.Loading(data,stage) : null;
+                if (full && artwork==null) runOnUiThread(() -> {
+                    if (ticket==generation) message("Missing loading artwork for "+stage+". Using the basic loader.");
+                });
                 if (artwork!=null) runOnUiThread(() -> {
                     if (ticket==generation) show(new MenuScreen.Loading(this,artwork,this::enter));
                 });

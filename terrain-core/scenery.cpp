@@ -48,11 +48,11 @@ void shift_image(Image& img, int dx, int dy) {
 // Re-targets a cached segment to `want`. When the old picture overlaps, it is shifted and only the newly
 // exposed strips are drawn: pixels depend only on their world position, so strips match a full render, and
 // the camera no longer stalls on a whole-layer redraw every 64 px.
-void refresh(ScenerySegment& s, Rect want, const LoadSprite& load) {
+void refresh(ScenerySegment& s, Rect want, const std::vector<Tile>& tiles, const LoadSprite& load) {
     const Rect old=s.cached;
     const int dx=want.x-old.x, dy=want.y-old.y;
     if (!s.image || old.w!=want.w || old.h!=want.h || std::abs(dx)>=want.w || std::abs(dy)>=want.h) {
-        s.image=render(s.tiles,want,load);
+        s.image=render(tiles,want,load);
         s.cached=want;
         s.spans.resize(std::size_t(want.h));
         for (int y=0; y<want.h; ++y) s.spans[y]=row_span(s.image->pixels.data()+std::size_t(y)*want.w,0,want.w);
@@ -73,7 +73,7 @@ void refresh(ScenerySegment& s, Rect want, const LoadSprite& load) {
     }
     auto paint=[&](Rect band) {
         if (band.w<=0 || band.h<=0) return;
-        Image part=render(s.tiles,band,load);
+        Image part=render(tiles,band,load);
         const int x0=band.x-want.x, y0=band.y-want.y;
         for (int y=0; y<band.h; ++y) {
             const Pixel* src=part.pixels.data()+std::size_t(y)*band.w;
@@ -97,12 +97,12 @@ void refresh(ScenerySegment& s, Rect want, const LoadSprite& load) {
 void composite_spans(Image& target, const ScenerySegment& s, int sx, int sy) {
     const Image& src=*s.image;
     if (sx<0 || sy<0 || sx+target.w>src.w || sy+target.h>src.h) throw std::runtime_error("cached layer misses the view");
-    for (int y=0; y<target.h; ++y) {
+    for (int y=0; y<target.h; y+=target.step()) {
         auto [a,b]=s.spans[std::size_t(sy+y)];
         int x0=std::max(a-sx,0), x1=std::min(b-sx,target.w);
         const Pixel* from=src.pixels.data()+std::size_t(sy+y)*src.w+sx;
         Pixel* to=target.pixels.data()+std::size_t(y)*target.w;
-        for (int x=x0; x<x1; ++x) blend_over(to[x],from[x]);
+        for (int x=target.first_sample(x0); x<x1; x+=target.step()) blend_over(to[x],from[x]);
     }
 }
 
@@ -166,7 +166,7 @@ void draw_wave(Image& out, const SceneryQuad& q, const Image& img, double x0, do
     std::vector<double> dy(std::size_t(stride)*(wave.rows+1));
     for (int j=0;j<=wave.rows;++j) for (int i=0;i<=wave.cols;++i) dy[std::size_t(j)*stride+i]=wave_dy(wave,i,j,q.time);
     std::vector<double> rows(std::size_t(wave.rows)+1);
-    for (int x=xa; x<xb; ++x) {
+    for (int x=out.first_sample(xa); x<xb; x+=out.step()) {
         double fx=(x+0.5-x0)/w;
         if (fx<0 || fx>=1) continue;
         double cell=fx*wave.cols;
@@ -182,7 +182,8 @@ void draw_wave(Image& out, const SceneryQuad& q, const Image& img, double x0, do
             double ya=rows[j], yb=rows[j+1];
             if (yb<=ya) continue;
             double inv=1/(yb-ya);
-            for (int y=std::max(0,int(std::ceil(ya-0.5))); y<std::min(out.h,int(std::ceil(yb-0.5))); ++y) {
+            int first=out.first_sample(std::max(0,int(std::ceil(ya-0.5))));
+            for (int y=first; y<std::min(out.h,int(std::ceil(yb-0.5))); y+=out.step()) {
                 double v=(j+(y+0.5-ya)*inv)/wave.rows;
                 int sy=std::clamp(int(v*img.h),0,img.h-1);
                 if (q.tile.flip_y) sy=img.h-1-sy;
@@ -226,11 +227,11 @@ void draw_caustic(Image& out, const SceneryQuad& q, const Image& img, double x0,
         mb[s]=std::uint8_t(s*tint.b/255u);
     }
     const std::uint8_t* mod=modulate_table();
-    for (int y=ya; y<yb; ++y) {
+    for (int y=out.first_sample(ya); y<yb; y+=out.step()) {
         int sy=int(wrap(std::floor(v0+(y+0.5-y0)*c.scale_v),img.h));
         const Pixel* texels=img.pixels.data()+std::size_t(sy)*img.w;
         Pixel* row=out.pixels.data()+std::size_t(y)*out.w;
-        for (int x=xa; x<xb; ++x) {
+        for (int x=out.first_sample(xa); x<xb; x+=out.step()) {
             auto& d=row[x];
             if (!d.a) continue;
             const auto& s=texels[sxs[x-xa]];
@@ -390,19 +391,19 @@ void draw_scenery(Image& target, Rect camera, std::vector<SceneryGroup>& groups,
                 for (const auto& q : s.animated) draw_animated(target,camera,g,q,load,actor);
                 continue;
             }
-            if (g.scroll_x==0 && v.w>800) {
-                // The fixed water tint and gradient are screen overlays authored at 800 pixels.
-                for (auto tile:s.tiles) {
-                    if (tile.width==800) { tile.ox=v.x-tile.x; tile.width=float(v.w); }
-                    draw_tiles(target,v,{tile},load);
-                }
-                continue;
-            }
-            if (!s.cache) { draw_tiles(target,v,s.tiles,load); continue; }
             const auto& a=s.cached;
-            if (!s.image || a.w!=v.w+2*cache_margin || a.h!=v.h+2*cache_margin ||
-                std::abs(v.x-cache_margin-a.x)>recenter || std::abs(v.y-cache_margin-a.y)>recenter)
-                refresh(s,{v.x-cache_margin,v.y-cache_margin,v.w+2*cache_margin,v.h+2*cache_margin},load);
+            if (!s.cache || !s.image || a.w!=v.w+2*cache_margin || a.h!=v.h+2*cache_margin ||
+                std::abs(v.x-cache_margin-a.x)>recenter || std::abs(v.y-cache_margin-a.y)>recenter) {
+                // The fixed tint is still static at a given width. Widen it on a cache miss, not every frame.
+                std::vector<Tile> wide;
+                if (g.scroll_x==0 && v.w>800) {
+                    wide=s.tiles;
+                    for (auto& tile:wide) if (tile.width==800) { tile.ox=v.x-tile.x; tile.width=float(v.w); }
+                }
+                const auto& tiles=wide.empty() ? s.tiles : wide;
+                if (!s.cache) { draw_tiles(target,v,tiles,load); continue; }
+                refresh(s,{v.x-cache_margin,v.y-cache_margin,v.w+2*cache_margin,v.h+2*cache_margin},tiles,load);
+            }
             composite_spans(target,s,v.x-s.cached.x,v.y-s.cached.y);
         }
         if (after) after(g);

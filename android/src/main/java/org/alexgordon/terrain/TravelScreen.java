@@ -5,6 +5,7 @@ import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.graphics.Rect;
 import android.graphics.RectF;
+import android.os.SystemClock;
 import android.view.MotionEvent;
 import java.util.ArrayList;
 import java.util.List;
@@ -18,15 +19,20 @@ final class TravelScreen extends MenuScreen {
     private final boolean[] active;
     private final String[] rewards;
     private final Action home,play,island,prev,next;
-    private final String balance,starCount;
+    private final String balance;
+    private final boolean shopTip;
+    private String starCount;
     private final Rect flagFrame=new Rect();
     private final RectF flagArea=new RectF();
     private int selected;
     private float center;
+    private float actorX,actorY,fromX,fromY;
+    private long walkingSince,paidSince;
+    private GameFolder.Stop paid;
     private String title;
 
     TravelScreen(Context context,ScreenArt art,GameFolder.Route route,List<String> installed,
-                 PlaySave save,String target,Runnable menu,Runnable shop,Consumer<String> start) {
+                 PlaySave save,String target,Runnable menu,Consumer<String> shop,Consumer<String> start) {
         super(context,art);
         dots=route.dots;
         for (GameFolder.Stop stop:route.stops.values()) if (installed.contains(stop.id)) {
@@ -45,25 +51,42 @@ final class TravelScreen extends MenuScreen {
         }
         starCount=Integer.toString(save.starBalance(route));
         balance=String.format(Locale.ROOT,"%07d",save.balance());
+        shopTip=art.offers.values().stream().anyMatch(offer -> offer.cost<=save.balance());
         home=action("btnMenu",menu);
-        island=action("btnTrophy",shop);
+        island=action("btnTrophy",() -> shop.accept(stops.get(selected).id));
         play=new Action(art.labels.get("btnPlay"),null,1,art.font,() -> start.accept(stops.get(selected).id));
         prev=action("btnPrev",() -> select(selected-1));
         next=action("btnNext",() -> select(selected+1));
         prev.setContentDescription("Previous level");
         next.setContentDescription("Next level");
+        actorX=center=stops.get(selected).x;
+        actorY=stops.get(selected).y;
         select(selected);
-        center=stops.get(selected).x;
+    }
+
+    void unlock(GameFolder.Stop stop,int remaining) {
+        int i=stops.indexOf(stop);
+        if (i<0) throw new IllegalArgumentException("Purchased level is not on this map");
+        active[i]=true;
+        starCount=Integer.toString(remaining);
+        paid=stop;
+        paidSince=SystemClock.uptimeMillis();
+        select(i);
     }
 
     private void select(int i) {
+        fromX=actorX;
+        fromY=actorY;
         selected=(i+stops.size())%stops.size();
         GameFolder.Stop stop=stops.get(selected);
+        walkingSince=SystemClock.uptimeMillis();
         title=art.labels.get("stage")+" "+stop.area+" "+art.labels.get("level")+" "+stop.stage;
         String status=active[selected] ? "" : stop.cost>0 ? ", "+stop.cost+" stars" : ", locked";
         setContentDescription("Map "+stop.id+": "+art.labels.get(stop.id)+status);
         invalidate();
     }
+
+    @Override boolean animated(long elapsed) { return true; }
 
     @Override void arrange() {
         place(home,left,bottom-66,145,66);
@@ -106,6 +129,11 @@ final class TravelScreen extends MenuScreen {
 
     @Override void scene(Canvas c,long t) {
         GameFolder.Stop current=stops.get(selected);
+        long now=SystemClock.uptimeMillis();
+        float travel=Math.min(1f,(now-walkingSince)/750f);
+        boolean walking=travel<1 && (current.x!=fromX || current.y!=fromY);
+        actorX=fromX+(current.x-fromX)*travel;
+        actorY=fromY+(current.y-fromY)*travel;
         center+=(current.x-center)*.25f;
         float mid=cameraX();
         int save=c.save();
@@ -122,8 +150,8 @@ final class TravelScreen extends MenuScreen {
         for (int i=0;i<dots.length;i+=2) draw(c,"dot",dots[i]-5,dots[i+1]-5,10,10);
         for (int i=0;i<stops.size();i++) {
             GameFolder.Stop s=stops.get(i);
-            if (!active[i] && s.bonus)
-                strip(c,"point_bonus1",10,(int)(t/110%10),s.x-23,s.y-52,46,72);
+            if (s.bonus && (!active[i] || (s==paid && now-paidSince<800)))
+                strip(c,active[i] ? "point_bonus2" : "point_bonus1",10,(int)(t/110%10),s.x-23,s.y-52,46,72);
             else draw(c,active[i] ? "point_enable" : "point_disable",s.x-20,s.y-11,40,30);
             if (!active[i]) continue;
             if (s.bonus) {
@@ -135,7 +163,13 @@ final class TravelScreen extends MenuScreen {
         }
         draw(c,"flag_stock",current.x-13,current.y-101,26,111);
         strip(c,"flag_small",8,(int)(t/95%8),current.x,current.y-100,37,21);
-        if (active[selected]) strip(c,"traveler",10,(int)(t/75%10),current.x-19,current.y-70,33,73);
+        if (active[selected]) {
+            int actor=c.save();
+            if (current.x<fromX) c.scale(-1,1,actorX,actorY);
+            if (walking) strip(c,"running",15,(int)(t/47%15),actorX-20,actorY-70,40,75);
+            else strip(c,"traveler",10,(int)(t/75%10),current.x-19,current.y-70,33,73);
+            c.restoreToCount(actor);
+        }
         c.restoreToCount(save);
         draw(c,"left",0,top+99,44,bottom-top-169);
         draw(c,"right",w-45,top+99,45,bottom-top-169);
@@ -155,5 +189,21 @@ final class TravelScreen extends MenuScreen {
         centered(c,art.font,starCount,right-45,top+21);
         centered(c,art.font,title,w/2,top+21);
         centered(c,art.small,art.labels.get(current.id),w/2,top+52);
+        if (shopTip && t<4400 && paid==null) {
+            draw(c,"shop_tip",right-304,bottom-113,288,71);
+            centered(c,art.font,"Visit your island",right-160,bottom-92);
+            centered(c,art.font,"to buy upgrades",right-160,bottom-72);
+        }
+        if (paid!=null) {
+            float x=w/2+(paid.x-mid)*h/600,y=paid.y*h/600;
+            for (int i=0;i<7;i++) {
+                float u=(now-paidSince-95*i)/740f;
+                if (u<0 || u>=1) continue;
+                float px=right-65+(x-right+65)*u;
+                float py=top+20+(y-top-20)*u-42*(float)Math.sin(u*Math.PI);
+                draw(c,"superstar",px-32,py-32,64,64);
+            }
+            if (now-paidSince>1350) paid=null;
+        }
     }
 }
