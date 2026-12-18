@@ -266,6 +266,7 @@ final class ScreenArt {
         art.images.put("traveler",folder.picture("objects/hero/normal/idle1"));
         art.images.put("running",folder.picture("objects/hero/normal/run"));
         art.add(folder,"superstar");
+        art.add(folder,"dialog_big");
         art.add(folder,"big_button");
         for (String id:new String[]{"stage","level","map_not_available","txtBuyNotStar","txtBuyLevelMsg0","txtBuyLevelMsg1"})
             art.labels.put(id,art.book.text(id));

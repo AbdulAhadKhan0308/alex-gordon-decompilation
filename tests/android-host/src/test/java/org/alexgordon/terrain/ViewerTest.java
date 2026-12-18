@@ -25,9 +25,12 @@ import android.view.ViewGroup;
 import android.widget.Button;
 import java.io.File;
 import java.io.FileNotFoundException;
+import java.io.FileOutputStream;
 import java.io.IOException;
 import java.util.Locale;
 import java.util.concurrent.TimeUnit;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipOutputStream;
 import org.junit.Test;
 import org.junit.runner.RunWith;
 import org.robolectric.Robolectric;
@@ -206,7 +209,15 @@ public class ViewerTest {
             awaitButton(activity,"TAP TO PLAY").performClick();
             awaitButton(activity,"SKIP").performClick();
             PlayDeck deck=(PlayDeck)awaitButton(activity,"Jump").getParent();
+            deck.setPadding(136,0,0,0);
             layoutDeck(deck,2340,1080);
+            Bitmap landscape=Bitmap.createBitmap(2340,1080,Bitmap.Config.ARGB_8888);
+            try {
+                deck.draw(new Canvas(landscape));
+                assertEquals("The cutout inset must not clip the world",255,Color.alpha(landscape.getPixel(73,540)));
+                assertTrue("Keep the pad clear of the cutout",find(deck,"Movement pad").getLeft()>=136);
+            } finally { landscape.recycle(); }
+            deck.setPadding(0,0,0,0);
             layoutDeck(deck,320,496);
             PlaySurface game=(PlaySurface)deck.getChildAt(0);
             long down=SystemClock.uptimeMillis();
@@ -262,7 +273,7 @@ public class ViewerTest {
         Context ctx=RuntimeEnvironment.getApplication();
         Robolectric.buildContentProvider(FilesProvider.class).create(AUTH);
         Uri tree=DocumentsContract.buildTreeDocumentUri(AUTH,"id:");
-        GameFolder folder=new GameFolder(ctx.getContentResolver(),tree);
+        GameFolder folder=new GameFolder(ctx,tree);
         SharedPreferences prefs=ctx.getSharedPreferences("legacy-save",Context.MODE_PRIVATE);
         PlaySave save=new PlaySave(prefs,tree);
         String key="play:"+tree;
@@ -288,7 +299,7 @@ public class ViewerTest {
         Context ctx=RuntimeEnvironment.getApplication();
         Robolectric.buildContentProvider(FilesProvider.class).create(AUTH);
         Uri tree=DocumentsContract.buildTreeDocumentUri(AUTH,"id:");
-        GameFolder folder=new GameFolder(ctx.getContentResolver(),tree);
+        GameFolder folder=new GameFolder(ctx,tree);
         org.junit.Assume.assumeTrue(folder.has("story/scene_0.ini") && folder.stages().size()==50);
         StoryScreen.Reel opening=StoryScreen.opening(folder);
         assertEquals("Opening includes the illustrated scenes, not only text",21,opening.ends.size());
@@ -315,14 +326,23 @@ public class ViewerTest {
             assertNull(StoryScreen.conversation(folder,"1-2",level));
         }
         PlaySave player=new PlaySave(ctx.getSharedPreferences("map-preview",Context.MODE_PRIVATE),tree);
-        assertNotNull(ScreenArt.map(folder,player).images.get("point_enable"));
+        ScreenArt map=ScreenArt.map(folder,player);
+        assertNotNull(map.images.get("point_enable"));
+        MenuScreen.Choices replay=new MenuScreen.Choices(ctx,map,map.labels.get("1-1"),
+                new String[]{"Continue","Start level"},i -> {},() -> {});
+        replay.layout(0,0,800,600);
+        Bitmap image=Bitmap.createBitmap(800,600,Bitmap.Config.ARGB_8888);
+        try {
+            replay.draw(new Canvas(image));
+            assertTrue("Missing map replay panel",Color.alpha(image.getPixel(400,300))>200);
+        } finally { image.recycle(); }
     }
 
     @Test public void clearedCourseFundsOneIslandPerPlayer() throws Exception {
         Context ctx=RuntimeEnvironment.getApplication();
         Robolectric.buildContentProvider(FilesProvider.class).create(AUTH);
         Uri tree=DocumentsContract.buildTreeDocumentUri(AUTH,"id:");
-        GameFolder folder=new GameFolder(ctx.getContentResolver(),tree);
+        GameFolder folder=new GameFolder(ctx,tree);
         org.junit.Assume.assumeTrue(folder.has("maps/map1-9.map") && folder.has("shop/land.jpg"));
         SharedPreferences prefs=ctx.getSharedPreferences("island-test",Context.MODE_PRIVATE);
         PlaySave save=new PlaySave(prefs,tree);
@@ -363,7 +383,7 @@ public class ViewerTest {
         Context ctx=RuntimeEnvironment.getApplication();
         Robolectric.buildContentProvider(FilesProvider.class).create(AUTH);
         Uri tree=DocumentsContract.buildTreeDocumentUri(AUTH,"id:");
-        GameFolder folder=new GameFolder(ctx.getContentResolver(),tree);
+        GameFolder folder=new GameFolder(ctx,tree);
         org.junit.Assume.assumeTrue(folder.stages().size()==50 && folder.has("maps/map.map"));
         SharedPreferences prefs=ctx.getSharedPreferences("travel-test",Context.MODE_PRIVATE);
         GameFolder.Route route=folder.route();
@@ -405,7 +425,7 @@ public class ViewerTest {
         Context ctx=RuntimeEnvironment.getApplication();
         Robolectric.buildContentProvider(FilesProvider.class).create(AUTH);
         Uri tree=DocumentsContract.buildTreeDocumentUri(AUTH,"id:");
-        GameFolder folder=new GameFolder(ctx.getContentResolver(),tree);
+        GameFolder folder=new GameFolder(ctx,tree);
         org.junit.Assume.assumeTrue(folder.stages().contains("4-10"));
         PlaySave save=new PlaySave(ctx.getSharedPreferences("timeout-test",Context.MODE_PRIVATE),tree);
         try (NativeLevel level=folder.load("4-10",true,null);
@@ -434,6 +454,33 @@ public class ViewerTest {
         }
     }
 
+    @Test public void bundledDataResolvesMixedCasePathsWithoutStorageAccess() throws Exception {
+        Context ctx=RuntimeEnvironment.getApplication();
+        File pack=File.createTempFile("pack-", ".apk",ctx.getCacheDir());
+        try (ZipOutputStream zip=new ZipOutputStream(new FileOutputStream(pack))) {
+            for (String path:new String[]{"Maps/Map1-1.MAP","Maps/Map1-1.wrf","Maps/Map1-2.map","Art/_Mask.TGA"}) {
+                zip.putNextEntry(new ZipEntry("assets/data/"+path));
+                zip.write(new byte[]{4,8,15});
+                zip.closeEntry();
+            }
+        }
+        assertNotEquals(0,ctx.getAssets().addAssetPath(pack.getAbsolutePath()));
+        assertTrue(GameFolder.hasBundle(ctx.getAssets()));
+        GameFolder folder=new GameFolder(ctx,GameFolder.BUNDLED);
+        assertTrue("Cannot resolve mixed case in "+java.util.Arrays.toString(ctx.getAssets().list("data")),
+                folder.has("maps/map1-1.map"));
+        assertEquals(java.util.Collections.singletonList("1-1"),folder.stages());
+        assertArrayEquals(new byte[]{4,8,15},folder.read("art/_mask.tga",false));
+        assertNull(folder.read("maps/map.map",true));
+        assertThrows(IOException.class,() -> folder.read("maps/map1-2.wrf",false));
+    }
+
+    @Test public void noBundledDataStillOffersFolderPicker() throws Exception {
+        try (var app=Robolectric.buildActivity(TerrainActivity.class).setup()) {
+            assertNotNull(awaitButton(app.get(),"Choose data folder"));
+        }
+    }
+
     @Test public void partialFolderOpensViewerWithoutFrontEndAssets() throws Exception {
         Context ctx=RuntimeEnvironment.getApplication();
         FilesProvider provider=Robolectric.buildContentProvider(FilesProvider.class).create(AUTH).get();
@@ -452,7 +499,7 @@ public class ViewerTest {
         Context ctx=RuntimeEnvironment.getApplication();
         FilesProvider provider=Robolectric.buildContentProvider(FilesProvider.class).create(AUTH).get();
         provider.hiddenFile="palm2.jpg";
-        GameFolder folder=new GameFolder(ctx.getContentResolver(),DocumentsContract.buildTreeDocumentUri(AUTH,"id:"));
+        GameFolder folder=new GameFolder(ctx,DocumentsContract.buildTreeDocumentUri(AUTH,"id:"));
         IOException error=assertThrows(IOException.class,() -> {
             try (NativeLevel ignored=folder.load("1-1",true,null)) { fail("Loaded without a required palm"); }
         });
@@ -462,7 +509,7 @@ public class ViewerTest {
     @Test public void openAndDrawLocalCourses() throws Exception {
         Context ctx=RuntimeEnvironment.getApplication();
         Robolectric.buildContentProvider(FilesProvider.class).create(AUTH);
-        GameFolder folder=new GameFolder(ctx.getContentResolver(),DocumentsContract.buildTreeDocumentUri(AUTH,"id:"));
+        GameFolder folder=new GameFolder(ctx,DocumentsContract.buildTreeDocumentUri(AUTH,"id:"));
         java.util.List<String> levels=folder.stages();
         assertTrue(levels.contains("1-1") && levels.contains("1-2"));
         int challenges=0;
@@ -494,7 +541,7 @@ public class ViewerTest {
         Context ctx = RuntimeEnvironment.getApplication();
         Robolectric.buildContentProvider(FilesProvider.class).create(AUTH);
         Uri tree = DocumentsContract.buildTreeDocumentUri(AUTH,"id:");
-        try (NativeLevel level = new GameFolder(ctx.getContentResolver(),tree).load()) {
+        try (NativeLevel level = new GameFolder(ctx,tree).load()) {
             int[] pixels = PairReference.check(level);
             Bitmap display = Bitmap.createBitmap(pixels,128,48,Bitmap.Config.ARGB_8888);
             display.getPixels(pixels,0,128,0,0,128,48);
@@ -522,7 +569,7 @@ public class ViewerTest {
             assertTrue("recenter restores displayed pixels",before.sameAs(frame(v)));
             v.stop();
         }
-        GameFolder playFolder=new GameFolder(ctx.getContentResolver(),tree);
+        GameFolder playFolder=new GameFolder(ctx,tree);
         PlaySave save=new PlaySave(ctx.getSharedPreferences("replay-test",Context.MODE_PRIVATE),tree);
         NativeLevel.Progress cleared=PairReference.checkStages(playFolder,save);
         if (playFolder.stages().size()==50) {
@@ -530,7 +577,7 @@ public class ViewerTest {
                     ViewerTest.class.getResourceAsStream("/courses.txt")));
         }
         Uri wrong = DocumentsContract.buildTreeDocumentUri(AUTH,"id:design1");
-        IOException missing = assertThrows(IOException.class,() -> new GameFolder(ctx.getContentResolver(),wrong).load());
+        IOException missing = assertThrows(IOException.class,() -> new GameFolder(ctx,wrong).load());
         assertTrue(missing.getMessage().contains("maps/map1-1.map"));
         System.out.println("API 35 host simulation: document tree -> Android JPEG decode -> JNI -> bitmap; " +
                 "6,144/6,144 alpha values, both tiles, drag, recenter and wrong-folder checks passed.");

@@ -20,6 +20,7 @@ final class PlayDeck extends ViewGroup {
     PlayDeck(PlaySurface game) {
         super(game.getContext());
         this.game=game;
+        setClipToPadding(false);
         setMotionEventSplittingEnabled(true);
         addView(game);
         pad=new ThumbPad();

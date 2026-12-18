@@ -1,7 +1,9 @@
 package org.alexgordon.terrain;
 
 import android.content.ContentResolver;
+import android.content.Context;
 import android.content.res.AssetFileDescriptor;
+import android.content.res.AssetManager;
 import android.database.Cursor;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
@@ -15,6 +17,7 @@ import java.io.InputStream;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -22,12 +25,15 @@ import java.util.Map;
 import java.util.function.IntConsumer;
 import java.util.regex.Pattern;
 
-/** Only reads the user-selected tree; document IDs are opaque and not filesystem paths. */
+/** Reads one source at a time: packaged assets or a read-only Android document tree. */
 final class GameFolder {
     static final String FIRST="1-1";
+    static final Uri BUNDLED=Uri.parse("asset:///data");
     private static final Pattern STAGE=Pattern.compile("[1-9][0-9]?-[1-9][0-9]?");
     private final ContentResolver resolver;
     private final Uri tree;
+    private final AssetManager assets;
+    private final String root;
     private final Map<String, Map<String, String>> directories = new HashMap<>();
     private Route route;
     private ScreenArt.Book book;
@@ -66,33 +72,53 @@ final class GameFolder {
         }
     }
 
-    GameFolder(ContentResolver resolver, Uri tree) {
-        this.resolver = resolver;
+    GameFolder(Context context, Uri tree) {
+        resolver = context.getContentResolver();
         this.tree = tree;
+        assets=BUNDLED.equals(tree) ? context.getAssets() : null;
+        root=assets!=null ? "data" : DocumentsContract.getTreeDocumentId(tree);
+    }
+
+    static boolean hasBundle(AssetManager assets) throws IOException {
+        String[] names=assets.list("data");
+        return names!=null && names.length>0;
+    }
+
+    private static void addEntry(Map<String,String> entries,String name,String id) throws IOException {
+        if (name==null || id==null) throw new IOException("Invalid folder entry");
+        if (entries.put(name.toLowerCase(Locale.ROOT),id)!=null)
+            throw new IOException("Ambiguous filename: "+name);
     }
 
     private Map<String, String> children(String parent) throws IOException {
         Map<String, String> entries = directories.get(parent);
         if (entries != null) return entries;
         entries = new HashMap<>();
-        Uri uri = DocumentsContract.buildChildDocumentsUriUsingTree(tree, parent);
-        String[] fields = {Document.COLUMN_DOCUMENT_ID, Document.COLUMN_DISPLAY_NAME};
-        try (Cursor c = resolver.query(uri, fields, null, null, null)) {
-            if (c == null || c.getExtras().getBoolean(DocumentsContract.EXTRA_LOADING))
-                throw new IOException("Folder listing unavailable. Select a local copy of data.");
-            while (c.moveToNext()) {
-                String name = c.getString(1);
-                if (name == null || c.isNull(0)) throw new IOException("Invalid folder entry");
-                if (entries.put(name.toLowerCase(Locale.ROOT), c.getString(0)) != null)
-                    throw new IOException("Ambiguous filename: " + name);
+        if (assets!=null) {
+            String[] names=assets.list(parent);
+            if (names==null) throw new IOException("Cannot list built-in folder: "+parent);
+            // Some asset readers enumerate relative paths rather than just immediate children.
+            HashSet<String> children=new HashSet<>();
+            for (String path:names) {
+                int slash=path.indexOf('/');
+                String name=slash<0 ? path : path.substring(0,slash);
+                if (children.add(name)) addEntry(entries,name,parent+"/"+name);
+            }
+        } else {
+            Uri uri = DocumentsContract.buildChildDocumentsUriUsingTree(tree, parent);
+            String[] fields = {Document.COLUMN_DOCUMENT_ID, Document.COLUMN_DISPLAY_NAME};
+            try (Cursor c = resolver.query(uri, fields, null, null, null)) {
+                if (c == null || c.getExtras().getBoolean(DocumentsContract.EXTRA_LOADING))
+                    throw new IOException("Folder listing unavailable. Select a local copy of data.");
+                while (c.moveToNext()) addEntry(entries,c.getString(1),c.getString(0));
             }
         }
         directories.put(parent, entries);
         return entries;
     }
 
-    private Uri document(String path, boolean optional) throws IOException {
-        String id = DocumentsContract.getTreeDocumentId(tree);
+    private String entry(String path, boolean optional) throws IOException {
+        String id = root;
         String[] parts = path.split("/");
         for (int i = 0; i < parts.length; i++) {
             id = children(id).get(parts[i]);
@@ -101,11 +127,11 @@ final class GameFolder {
                 throw new IOException("Missing " + path + ". Choose the game's data folder.");
             }
         }
-        return DocumentsContract.buildDocumentUriUsingTree(tree, id);
+        return id;
     }
 
     boolean has(String path) throws IOException {
-        String id=DocumentsContract.getTreeDocumentId(tree);
+        String id=root;
         for (String part:path.split("/")) {
             id=children(id).get(part);
             if (id==null) return false;
@@ -124,23 +150,25 @@ final class GameFolder {
     }
 
     AssetFileDescriptor audio(String directory,String name) throws IOException {
-        if (!children(DocumentsContract.getTreeDocumentId(tree)).containsKey(directory)) return null;
+        if (!children(root).containsKey(directory)) return null;
         String path=directory+"/"+name+".ogg";
-        Uri uri=document(path,true);
-        if (uri==null) {
+        String id=entry(path,true);
+        if (id==null) {
             Log.w("GameFolder","Missing optional audio: "+path);
             return null;
         }
-        AssetFileDescriptor file=resolver.openAssetFileDescriptor(uri,"r");
+        AssetFileDescriptor file=assets!=null ? assets.openFd(id) :
+                resolver.openAssetFileDescriptor(DocumentsContract.buildDocumentUriUsingTree(tree,id),"r");
         if (file==null) throw new IOException("Cannot open "+path);
         return file;
     }
 
     // Also called synchronously by NativeLevel.open for the descriptors used by this map.
     byte[] read(String path, boolean optional) throws IOException {
-        Uri uri=document(path,optional);
-        if (uri==null) return null;
-        try (InputStream in = resolver.openInputStream(uri)) {
+        String id=entry(path,optional);
+        if (id==null) return null;
+        try (InputStream in=assets!=null ? assets.open(id) :
+                resolver.openInputStream(DocumentsContract.buildDocumentUriUsingTree(tree,id))) {
             if (in == null) throw new IOException("Cannot open " + path);
             ByteArrayOutputStream out = new ByteArrayOutputStream();
             byte[] buf = new byte[16384];
@@ -156,7 +184,7 @@ final class GameFolder {
     NativeLevel load() throws IOException { return load(FIRST,false,null); }
 
     List<String> stages() throws IOException {
-        String maps=children(DocumentsContract.getTreeDocumentId(tree)).get("maps");
+        String maps=children(root).get("maps");
         if (maps==null) throw new IOException("Missing maps directory");
         Map<String,String> files=children(maps);
         List<String> levels=new ArrayList<>();

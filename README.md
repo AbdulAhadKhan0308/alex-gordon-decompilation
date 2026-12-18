@@ -10,11 +10,15 @@ only player inputs. Some enemy behavior and story timing still differ from Windo
 ## Play on Android
 
 You'll need Android 8.0+ on an ARM64 phone or x86-64 emulator.
-**Game assets aren't included.** Use the files from your own Windows installation.
+This repository doesn't include the original game assets.
 
 1. Open [android/](android/) in [Android Studio](https://developer.android.com/studio) and run the app.
-2. Copy the entire `data` folder to `Documents\AlexGordon\data` on your device.
+2. If prompted, copy your Windows game's `data` folder to `Documents\AlexGordon\data` on the device.
 3. Tap **Choose data folder**, select `data` itself, then tap **Play**.
+
+**Single APK:** For content you have permission to bundle, put your compatible
+pack in `android/src/main/assets/data/` before building. A fresh install reads
+it directly from the APK. Existing installs keep their selected folder and saves.
 
 Drag the left pad to move. Tap **Jump** or hold **Boost** on the right.
 On a gamepad, use the left stick to move, **A** to jump and **X** to boost.

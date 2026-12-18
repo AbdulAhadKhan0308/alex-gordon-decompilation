@@ -7,6 +7,9 @@ android {
     compileSdk 36
     ndkVersion '28.2.13676358'
 
+    // MediaPlayer and SoundPool need file descriptors into the APK.
+    androidResources { noCompress += ['ogg', 'OGG'] }
+
     defaultConfig {
         applicationId 'org.alexgordon.terrain'
         minSdk 26

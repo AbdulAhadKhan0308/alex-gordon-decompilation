@@ -27,7 +27,7 @@ import java.util.concurrent.FutureTask;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 
-/** Runs on an Android device after the user has chosen the original data folder once. */
+/** Runs against the installed app's selected or packaged data. */
 public final class TerrainCheck extends Instrumentation {
     private boolean allCourses, testAudio, testControls, testJourney;
     private SharedPreferences journey;
@@ -467,15 +467,16 @@ public final class TerrainCheck extends Instrumentation {
         try {
             Context ctx = getTargetContext();
             String tree = ctx.getSharedPreferences(TerrainActivity.PREFS,Context.MODE_PRIVATE)
-                    .getString(TerrainActivity.TREE,null);
-            PairReference.require(tree != null,"Choose the original data folder in the viewer first");
-            try (NativeLevel level = new GameFolder(ctx.getContentResolver(),Uri.parse(tree)).load()) {
+                    .getString(TerrainActivity.TREE,GameFolder.BUNDLED.toString());
+            PairReference.require(!tree.equals(GameFolder.BUNDLED.toString()) || GameFolder.hasBundle(ctx.getAssets()),
+                    "Choose the original data folder in the viewer first");
+            GameFolder playFolder=new GameFolder(ctx,Uri.parse(tree));
+            try (NativeLevel level = playFolder.load()) {
                 int[] pixels = PairReference.check(level);
                 Bitmap bmp = Bitmap.createBitmap(pixels,128,48,Bitmap.Config.ARGB_8888);
                 try { bmp.getPixels(pixels,0,128,0,0,128,48); } finally { bmp.recycle(); }
                 PairReference.checkAlpha(pixels);
             }
-            GameFolder playFolder=new GameFolder(ctx.getContentResolver(),Uri.parse(tree));
             PlaySave save=new PlaySave(ctx.getSharedPreferences("replay-test",Context.MODE_PRIVATE),Uri.parse(tree));
             NativeLevel.Progress cleared=PairReference.checkStages(playFolder,save);
             String coverage=allCourses ?

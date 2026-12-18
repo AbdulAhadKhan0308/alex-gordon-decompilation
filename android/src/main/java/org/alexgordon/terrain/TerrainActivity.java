@@ -44,7 +44,7 @@ public class TerrainActivity extends Activity {
     private GameFolder source;
     private List<String> stages=Collections.emptyList();
     private GameFolder.Route route;
-    private boolean themed,resumed;
+    private boolean themed,resumed,hasBundle;
     private String playerKey;
     private PlaySave save;
     private TerrainView terrain;
@@ -74,9 +74,15 @@ public class TerrainActivity extends Activity {
         if (Build.VERSION.SDK_INT>=33)
             getOnBackInvokedDispatcher().registerOnBackInvokedCallback(
                     android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT,this::back);
-        String saved=prefs.getString(TREE,null);
-        if (saved==null) setup("Choose the game's data folder to get started.");
-        else connect(Uri.parse(saved),state);
+        try {
+            hasBundle=GameFolder.hasBundle(getAssets());
+        } catch (IOException e) {
+            setup("Cannot check built-in game data: "+e.getMessage());
+            return;
+        }
+        Uri saved=Uri.parse(prefs.getString(TREE,GameFolder.BUNDLED.toString()));
+        if (hasBundle || !GameFolder.BUNDLED.equals(saved)) connect(saved,state);
+        else setup("Choose the game's data folder to get started.");
     }
 
     private void immersive(Window window) {
@@ -149,6 +155,16 @@ public class TerrainActivity extends Activity {
     }
 
     private void pick() {
+        if (hasBundle && !GameFolder.BUNDLED.equals(folder)) {
+            new AlertDialog.Builder(this).setTitle("Game data")
+                    .setItems(new String[]{"Use built-in data","Choose data folder"},(d,index) -> {
+                        if (index==0) connect(GameFolder.BUNDLED,null);
+                        else pickFolder();
+                    }).show();
+        } else pickFolder();
+    }
+
+    private void pickFolder() {
         Intent intent=new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);
         intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
         startActivityForResult(intent,PICK);
@@ -166,23 +182,28 @@ public class TerrainActivity extends Activity {
         show(text("Opening game data...",18));
         worker.execute(() -> {
             try {
-                GameFolder data=new GameFolder(getContentResolver(),uri);
-                if (!data.has("maps/map1-1.map")) throw new IOException("Select data, not the maps folder.");
+                boolean bundled=GameFolder.BUNDLED.equals(uri);
+                GameFolder data=new GameFolder(this,uri);
+                if (!data.has("maps/map1-1.map")) throw new IOException(bundled ?
+                        "Built-in data is missing maps/map1-1.map." : "Select data, not the maps folder.");
                 List<String> available=data.stages();
                 GameFolder.Route world=data.route();
                 boolean full=available.contains(GameFolder.FIRST) && data.has("images/menu/sky_back.jpg") &&
                         data.has("images/buttons/knopka.jpg");
                 runOnUiThread(() -> {
                     if (ticket!=generation) return;
-                    try {
-                        getContentResolver().takePersistableUriPermission(uri,Intent.FLAG_GRANT_READ_URI_PERMISSION);
-                    } catch (SecurityException e) {
-                        setup("Could not keep read access. Choose a local data folder.");
-                        return;
+                    if (!bundled) {
+                        try {
+                            getContentResolver().takePersistableUriPermission(uri,Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                        } catch (SecurityException e) {
+                            setup("Could not keep read access. Choose a local data folder.");
+                            return;
+                        }
                     }
                     String previous=prefs.getString(TREE,null);
                     prefs.edit().putString(TREE,uri.toString()).apply();
-                    if (previous!=null && !previous.equals(uri.toString())) releaseGrant(Uri.parse(previous));
+                    if (previous!=null && !previous.equals(uri.toString()) && !previous.equals(GameFolder.BUNDLED.toString()))
+                        releaseGrant(Uri.parse(previous));
                     folder=uri; source=data; stages=available; route=world; themed=full;
                     playerKey="player:"+uri;
                     save=new PlaySave(prefs,uri,prefs.getInt(playerKey,0));
