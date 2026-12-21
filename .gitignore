@@ -6,7 +6,8 @@
 *.rea.json
 
 /screen.jpg
-/Alex Gordon Longplay ( No Commentary )_720p.mp4
+Alex Gordon Longplay*.mp4
+/demo_media/originals/
 
 .idea/
 *.iml
